@@ -9,6 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
+    @media print{body>*:not(#invModal){display:none!important}#invModal{position:static!important;background:none!important;padding:0!important;display:block!important}#invModal .no-print{display:none!important}#invPaper{box-shadow:none!important;max-width:none!important}}
     body { font-family: 'Noto Sans Thai', system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
     .fade-in { animation: fade .25s ease; }
     @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -1124,6 +1125,7 @@ function renderJobs(jobs) {
         '<div class="text-slate-500">🗓️ ' + esc(j.startDate || '-') + ' ถึง ' + esc(j.endDate || '-') + (j.source ? ' · ' + esc(j.source) : '') + '</div>' +
         (details.length ? '<div class="text-[11px] text-slate-600 bg-slate-50 px-2 py-1 rounded border border-slate-100 flex flex-wrap gap-x-3 gap-y-0.5">' + details.join(' | ') + '</div>' : '') +
         (j.note ? '<div class="text-[11px] text-slate-500">📝 ' + esc(j.note) + '</div>' : '') +
+        '<button onclick="openInvoice(\'' + jsq(j.jobId) + '\')" class="mt-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold px-2 py-0.5 rounded">🧾 ใบแจ้งหนี้</button>' +
       '</div>';
   });
   $('jobsList').innerHTML = html;
@@ -1583,6 +1585,82 @@ window.addEventListener('DOMContentLoaded', function() {
   if (!IN_APPS_SCRIPT) $('keyBtn').classList.remove('hidden');
   loadPetData();
 });
+</script>
+
+<!-- Invoice from a job (merged from Pet Care Billing) -->
+<div id="invModal" class="hidden fixed inset-0 z-[60] bg-black/50 overflow-y-auto p-4">
+  <div class="max-w-2xl mx-auto">
+    <div class="no-print flex flex-wrap gap-2 mb-3">
+      <button onclick="window.print()" class="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-4 py-2">🖨️ พิมพ์ / บันทึก PDF</button>
+      <button onclick="copyInvoiceText()" id="invCopyBtn" class="rounded-xl bg-white text-slate-700 text-sm font-semibold px-4 py-2">📋 คัดลอกข้อความ</button>
+      <button onclick="$('invModal').classList.add('hidden')" class="rounded-xl bg-slate-200 text-slate-700 text-sm px-4 py-2 ml-auto">ปิด</button>
+    </div>
+    <div class="no-print bg-white rounded-xl p-3 mb-3 text-xs grid grid-cols-2 gap-2">
+      <label class="flex flex-col gap-1">เลขใบแจ้งหนี้<input id="inv_no" class="rounded-lg border border-slate-300 px-2 py-1.5" oninput="renderInvoice()"></label>
+      <label class="flex flex-col gap-1">ส่วนลด ($)<input id="inv_disc" type="number" min="0" step="0.01" value="0" class="rounded-lg border border-slate-300 px-2 py-1.5" oninput="renderInvoice()"></label>
+      <label class="flex items-center gap-2 col-span-2"><input id="inv_tip" type="checkbox" onchange="renderInvoice()"> แสดงทิปในใบแจ้งหนี้</label>
+      <label class="flex flex-col gap-1 col-span-2">โน้ตท้ายใบ (จำไว้ใช้ครั้งหน้า)<textarea id="inv_notes" rows="2" class="rounded-lg border border-slate-300 px-2 py-1.5" oninput="lsSet('invNotes',this.value);renderInvoice()"></textarea></label>
+    </div>
+    <div id="invPaper" class="bg-white rounded-xl shadow-xl p-8 text-[13px] text-slate-800"></div>
+  </div>
+</div>
+<script>
+var invJob = null;
+function invQty(j) {
+  var a = new Date(j.startDate + 'T00:00:00'), b = new Date((j.endDate || j.startDate) + 'T00:00:00');
+  var d = Math.round((b - a) / 864e5);
+  if (/board/i.test(j.type)) return { n: Math.max(1, d), unit: 'night' };
+  return { n: Math.max(1, d + 1), unit: /walk/i.test(j.type) ? 'walk' : 'visit' };
+}
+function invNumber(jobId) {
+  var map = lsGet('invNo') || {};
+  if (!map[jobId]) { var used = Object.keys(map).map(function(k) { return map[k]; }); map[jobId] = 'INV-' + String(used.length + 1).padStart(4, '0'); lsSet('invNo', map); }
+  return map[jobId];
+}
+function openInvoice(jobId) {
+  invJob = (currentJobsCache || []).find(function(x) { return String(x.jobId) === String(jobId); });
+  if (!invJob) return;
+  $('inv_no').value = invNumber(jobId);
+  $('inv_disc').value = 0; $('inv_tip').checked = false;
+  $('inv_notes').value = lsGet('invNotes') || 'Thank you for trusting us with your pet care.\nE-transfer accepted.';
+  renderInvoice();
+  $('invModal').classList.remove('hidden');
+}
+function invData() {
+  var j = invJob, p = findPet(j.petId) || {}, q = invQty(j);
+  var price = Number(j.price || 0), pick = Number(j.pickupPrice || 0), tip = $('inv_tip').checked ? Number(j.tip || 0) : 0;
+  var disc = Math.max(0, Number($('inv_disc').value || 0));
+  return { j: j, p: p, q: q, price: price, pick: pick, tip: tip, disc: disc, total: Math.max(0, price + pick + tip - disc) };
+}
+function renderInvoice() {
+  if (!invJob) return;
+  var d = invData(), j = d.j, unit = d.q.n ? d.price / d.q.n : d.price;
+  var dates = j.startDate === (j.endDate || j.startDate) ? j.startDate : j.startDate + ' – ' + j.endDate;
+  var row = function(a, b, c, e) { return '<tr class="border-b border-slate-100"><td class="py-2">' + a + '</td><td class="py-2 text-right">' + b + '</td><td class="py-2 text-right">' + c + '</td><td class="py-2 text-right font-semibold">' + e + '</td></tr>'; };
+  $('invPaper').innerHTML =
+    '<div class="flex justify-between gap-4 border-b-4 border-emerald-700 pb-4">' +
+      '<div><div class="text-2xl font-bold text-emerald-800 tracking-wide">PET CARE INVOICE</div><div class="text-xs text-slate-500">Cat sitting · drop-in visits · boarding</div></div>' +
+      '<div class="text-right text-xs"><div><span class="text-slate-500">Invoice #</span> <b>' + esc($('inv_no').value) + '</b></div><div><span class="text-slate-500">Date</span> <b>' + esc(todayStr()) + '</b></div></div>' +
+    '</div>' +
+    '<div class="flex gap-10 my-5"><div><div class="text-[10px] uppercase tracking-widest text-slate-500 font-semibold">Bill to</div><div class="text-base font-bold">' + esc(d.p.owner || '—') + '</div></div>' +
+      '<div><div class="text-[10px] uppercase tracking-widest text-slate-500 font-semibold">Pet</div><div class="text-base font-bold">' + esc(d.p.name || '—') + '</div></div></div>' +
+    '<table class="w-full"><thead><tr class="bg-emerald-700 text-white text-[10px] uppercase tracking-wider"><th class="text-left p-2">Service</th><th class="text-right p-2">Qty</th><th class="text-right p-2">Unit price</th><th class="text-right p-2">Total</th></tr></thead><tbody>' +
+      row('<b>' + esc(j.type) + '</b><div class="text-xs text-slate-500">' + esc(dates) + '</div>', d.q.n + ' ' + d.q.unit + (d.q.n > 1 ? 's' : ''), money(unit).replace(' CAD', ''), money(d.price).replace(' CAD', '')) +
+      (d.pick ? row('Pickup / drop-off', '1', money(d.pick).replace(' CAD', ''), money(d.pick).replace(' CAD', '')) : '') +
+      (d.tip ? row('Tip — thank you!', '', '', money(d.tip).replace(' CAD', '')) : '') +
+    '</tbody></table>' +
+    '<div class="flex gap-6 mt-6 items-start"><div class="flex-1 bg-slate-50 rounded-lg p-3 whitespace-pre-line text-xs text-slate-600">' + esc($('inv_notes').value) + '</div>' +
+      '<div class="w-56">' + (d.disc ? '<div class="flex justify-between py-1"><span>Discount</span><b class="text-red-600">−' + money(d.disc).replace(' CAD', '') + '</b></div>' : '') +
+      '<div class="bg-emerald-700 text-white rounded-lg p-3 flex justify-between items-center"><span class="text-[11px] font-bold tracking-widest">AMOUNT DUE</span><b class="text-lg">' + money(d.total) + '</b></div></div></div>' +
+    '<div class="text-center text-xs text-slate-400 mt-6">Thank you! 🐾</div>';
+}
+function copyInvoiceText() {
+  var d = invData(), j = d.j;
+  var t = 'Invoice ' + $('inv_no').value + '\n' + (d.p.owner || '') + ' — ' + (d.p.name || '') + '\n' + j.type + ' ' + j.startDate + (j.endDate && j.endDate !== j.startDate ? ' – ' + j.endDate : '') + ' (' + d.q.n + ' ' + d.q.unit + (d.q.n > 1 ? 's' : '') + ')\n' +
+    'Service: ' + money(d.price) + (d.pick ? '\nPickup: ' + money(d.pick) : '') + (d.tip ? '\nTip: ' + money(d.tip) : '') + (d.disc ? '\nDiscount: -' + money(d.disc) : '') + '\nTotal: ' + money(d.total) + '\n\n' + $('inv_notes').value;
+  var b = $('invCopyBtn');
+  try { navigator.clipboard.writeText(t).then(function() { b.textContent = '✓ คัดลอกแล้ว'; setTimeout(function() { b.textContent = '📋 คัดลอกข้อความ'; }, 1800); }); } catch (e) { alert(t); }
+}
 </script>
 </body>
 </html>
