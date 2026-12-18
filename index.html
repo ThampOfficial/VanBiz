@@ -108,6 +108,16 @@
           <div class="text-xs text-slate-500 font-medium">สินค้าขายแล้ว</div>
           <div id="kpiSoldCount" class="text-lg font-bold text-slate-800 mt-0.5">0 รายการ</div>
         </div>
+        <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
+          <div class="text-xs text-sky-600 font-bold">📅 กำไรเดือนนี้</div>
+          <div id="kpiThisMonth" class="text-lg font-bold text-sky-700 mt-0.5">$0.00 CAD</div>
+          <div id="kpiThisMonthNote" class="text-[11px] text-slate-500 mt-0.5"></div>
+        </div>
+        <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
+          <div class="text-xs text-amber-600 font-bold">📈 เฉลี่ยต่อเดือน</div>
+          <div id="kpiMonthlyAvg" class="text-lg font-bold text-amber-700 mt-0.5">$0.00 CAD</div>
+          <div id="kpiMonthlyAvgNote" class="text-[11px] text-slate-500 mt-0.5"></div>
+        </div>
       </div>
 
       <div class="space-y-4">
@@ -1329,8 +1339,34 @@ function renderSummary(summary) {
     if ($('kpiPetProfit')) $('kpiPetProfit').textContent = money(summary.totalPetProfit);
     if ($('kpiProductProfit')) $('kpiProductProfit').textContent = money(summary.totalProductProfit);
     if ($('kpiSoldCount')) $('kpiSoldCount').textContent = summary.soldCount + ' รายการ';
+    renderMonthKpis(summary.monthlyData);
     renderAllDashboardCharts(summary.monthlyData);
   })();
+}
+
+// กำไรเดือนนี้ + เฉลี่ยต่อเดือน ตั้งแต่ มี.ค. 2026 ถึงเดือนปัจจุบัน (นับเดือนนี้ด้วย, ไม่นับเดือนในอนาคต)
+var AVG_START_MONTH = '2026-03';
+var TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+function thMonth(key) { var p = key.split('-'); return TH_MONTHS[parseInt(p[1], 10) - 1] + ' ' + p[0]; }
+function monthProfit(md) { return md ? (md.PetProfit || 0) + (md.ProductProfit || 0) : 0; }
+function renderMonthKpis(monthlyData) {
+  monthlyData = monthlyData || {};
+  var now = new Date();
+  var curKey = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  var cur = monthlyData[curKey];
+  if ($('kpiThisMonth')) $('kpiThisMonth').textContent = money(monthProfit(cur));
+  if ($('kpiThisMonthNote')) $('kpiThisMonthNote').textContent = thMonth(curKey) + ' · Pet ' + money(cur ? cur.PetProfit : 0).replace(' CAD', '') + ' · ขายของ ' + money(cur ? cur.ProductProfit : 0).replace(' CAD', '');
+  var y = parseInt(AVG_START_MONTH.substr(0, 4), 10), m = parseInt(AVG_START_MONTH.substr(5, 2), 10);
+  var total = 0, count = 0, guard = 0;
+  while (guard++ < 600) {
+    var key = y + '-' + String(m).padStart(2, '0');
+    if (key > curKey) break;
+    total += monthProfit(monthlyData[key]);
+    count++;
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  if ($('kpiMonthlyAvg')) $('kpiMonthlyAvg').textContent = money(count ? total / count : 0);
+  if ($('kpiMonthlyAvgNote')) $('kpiMonthlyAvgNote').textContent = count ? thMonth(AVG_START_MONTH) + ' – ' + thMonth(curKey) + ' · ' + count + ' เดือน' : '';
 }
 
 function createChart(canvasId, type, labels, datasets, isStacked) {
