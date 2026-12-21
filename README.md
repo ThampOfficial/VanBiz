@@ -41,6 +41,9 @@ Pet Sitter, Inventory & Poker Manager — Google Apps Script web app ที่�
 
 ## บันทึกการแก้ไข
 
+**2026-12-20**
+- เพิ่มลงหน้าจอโฮมแล้วเปิดเต็มจอเป็นเว็บแอปได้บน iPhone iOS ต่ำกว่า 26: เพิ่ม meta tag `apple-mobile-web-app-capable` และไฟล์ `manifest.json` (display: standalone) แบบเดียวกับ Wallet ไม่ต้อง deploy Apps Script ใหม่
+
 **2026-12-18**
 - ภาพรวมกำไร: เพิ่มการ์ด "กำไรเดือนนี้" และ "เฉลี่ยต่อเดือน" (มี.ค. 2026 ถึงเดือนปัจจุบัน นับเดือนนี้ด้วย ไม่นับเดือนในอนาคต) คำนวณในหน้าเว็บจาก monthlyData เดิม ไม่ต้อง deploy Apps Script ใหม่
 
