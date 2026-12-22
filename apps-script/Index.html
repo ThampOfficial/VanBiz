@@ -1,9 +1,8 @@
 <!DOCTYPE html>
 <html lang="th">
 <head>
-  <base target="_top">
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>Pet Sitter, Inventory & Poker Manager</title>
   <!-- Home-screen web app: older iOS (before 26) only opens full-screen when these are present -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -12,6 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="VanBiz">
   <meta name="theme-color" content="#4f46e5">
   <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -571,6 +571,7 @@
         <input type="url" id="loginUrl" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-[11px]" placeholder="https://script.google.com/macros/s/.../exec">
         <p class="mt-1">ใช้ลิงก์ Web app จาก Deploy → Manage deployments</p>
       </details>
+      <p id="appModeInfo" class="text-[11px] text-slate-400"></p>
       <p id="loginMsg" class="text-xs text-red-600"></p>
       <button type="submit" class="w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 text-sm">เข้าใช้</button>
     </form>
@@ -605,6 +606,8 @@ var pendingAfterLogin = [];
 function showLogin(msg) {
   $('loginMsg').textContent = msg || '';
   $('loginUrl').value = getApiUrl();
+  var standalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  $('appModeInfo').textContent = 'เปิดแบบ: ' + (standalone ? 'แอปเต็มจอ ✓' : 'เว็บใน Safari');
   if (!$('loginKey').value) $('loginKey').value = getApiKey();
   $('loginModal').classList.remove('hidden');
   setTimeout(function() { $('loginKey').focus(); }, 50);
@@ -1115,7 +1118,7 @@ function renderPhotos(photos) {
   }
   var html = '';
   photos.forEach(function(url) {
-    html += '<a href="' + esc(url) + '" target="_blank" class="w-[48%] shrink-0 snap-start"><img src="' + esc(thumbUrl(url, 600)) + '" loading="lazy" class="w-full h-28 rounded-xl object-cover border border-slate-200 shadow-sm" alt="Pet Photo" referrerpolicy="no-referrer" onerror="this.parentNode.style.display=\'none\';"></a>';
+    html += '<a href="javascript:void(0)" onclick="openLightbox(\'' + jsq(url) + '\', \'\')" class="w-[48%] shrink-0 snap-start"><img src="' + esc(thumbUrl(url, 600)) + '" loading="lazy" class="w-full h-28 rounded-xl object-cover border border-slate-200 shadow-sm" alt="Pet Photo" referrerpolicy="no-referrer" onerror="this.parentNode.style.display=\'none\';"></a>';
   });
   $('photoGallery').innerHTML = html;
 }
