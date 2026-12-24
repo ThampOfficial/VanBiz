@@ -1,31 +1,29 @@
 # VanBiz
 
-Pet Sitter, Inventory & Poker Manager — Google Apps Script web app ที่ใช้ Google Sheet **Van BIz** เป็นฐานข้อมูล
+Pet Sitter, Inventory & Poker Manager — หน้าเว็บบน GitHub Pages ที่ใช้ Google Sheet **Van BIz** เป็นฐานข้อมูล ผ่าน Apps Script
 
 ## เปิดใช้งาน
 
-- **GitHub Pages:** https://thampofficial.github.io/VanBiz/ (ใส่รหัสเข้าใช้ครั้งแรกครั้งเดียว)
-- **ลิงก์ Apps Script เดิม:** ยังใช้ได้เหมือนเดิม
-
-ทั้งสองทางอ่าน/เขียนชีต Van BIz เดียวกัน
+- **แอป:** https://thampofficial.github.io/VanBiz/ (ใส่รหัสเข้าใช้ครั้งแรกครั้งเดียว)
+- **ลิงก์ Apps Script (`/exec`):** เป็น API ให้แอปเท่านั้น เปิดในเบราว์เซอร์จะเห็นแค่ข้อความบอกทางไปแอป
 
 ## ไฟล์
 
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `index.html` | หน้าเว็บสำหรับ GitHub Pages (เหมือน `apps-script/Index.html` ทุกตัวอักษร) |
+| `index.html` | หน้าเว็บทั้งหมด (GitHub Pages) ส่ง `fetch` ไปที่ลิงก์ `/exec` พร้อมรหัสเข้าใช้ |
+| `tailwind.css` | สไตล์ของแอป **สร้างจาก class ใน index.html** — เพิ่ม class ใหม่แล้วต้องรัน `npm run build:css` (ดูด้านล่าง) |
+| `sw.js` | service worker: เก็บหน้าแอป/สไตล์/สคริปต์/รูปย่อไว้ในเครื่อง → เปิดเร็ว และเปิดได้ตอนไม่มีเน็ต |
+| `vendor/chart.umd.js` | Chart.js 4.4.1 (MIT) เก็บในเว็บเอง ไม่ต้องโหลดจาก CDN |
 | `apps-script/Code.gs` | ฝั่งเซิร์ฟเวอร์ใน Apps Script: อ่าน/เขียนชีต, อัปโหลดรูป, JSON API (`doPost`) |
-| `apps-script/Index.html` | หน้าเว็บที่ Apps Script เสิร์ฟผ่านลิงก์ `/exec` |
-
-หน้าเว็บตรวจเองว่าเปิดจากที่ไหน: ใน Apps Script ใช้ `google.script.run`, บน GitHub Pages ส่ง `fetch` ไปที่ `API_URL` พร้อมรหัสเข้าใช้
-
-> แก้ `Index.html` แล้วต้องคัดลอกไปทับ `index.html` ด้วยเสมอ
+| `scripts/build-css.js`, `tailwind.config.js`, `tailwind.input.css`, `package.json` | เครื่องมือสร้าง `tailwind.css` (ไม่ได้ใช้ตอนเปิดแอป) |
+| `tests/` | เทสต์ทั้งหมด: `npm test` (ดูด้านล่าง) |
 
 ## แท็บในแอป
 
 - 🐱 **Pet Sitter** — รายชื่อสัตว์เลี้ยง, PetCareLog, Jobs (Drop in / Boarding / Walking), รูปเพิ่มเติม
 - 📦 **คลังสินค้า** — สินค้า, ต้นทุน, ราคาตั้งขาย, บันทึกการขาย
-- 📊 **ภาพรวมกำไร** — กำไร Pet Sitter + ขายสินค้า รายเดือน (CAD)
+- 📊 **ภาพรวมกำไร** — เลือกปีได้ แยก "ได้แล้ว (ถึงวันนี้)" กับ "จองล่วงหน้า" (งานที่ยังไม่ถึงวัน) + กราฟรายเดือน (CAD)
 - ♠️ **Poker Tracker** — ผลรายวัน/เดือน/ปี (100 Chips = C$1)
 
 ## ชีตที่ใช้ (ใน Google Sheet Van BIz)
@@ -40,6 +38,22 @@ Pet Sitter, Inventory & Poker Manager — Google Apps Script web app ที่�
 - `Products_Images` — รูปสินค้า
 
 ## บันทึกการแก้ไข
+
+**2026-12-24**
+- ลบ Job ได้ (ปุ่ม 🗑️ ในรายการ Jobs) และลบรูปเพิ่มเติมได้ (กดดูรูป → 🗑️ ลบรูปนี้ ไฟล์ใน Drive ย้ายไปถังขยะ กู้คืนได้ 30 วัน) — **ต้อง deploy Code.gs ใหม่**
+- ภาพรวมกำไร: เลือกปีได้, แยกยอด "ได้แล้ว" กับ "จองล่วงหน้า" (เดิมงานปีหน้าถูกรวมในกำไรแล้ว), นับสินค้าที่ขายต่อปี — ถ้ายังไม่ deploy Code.gs ใหม่ จะนับเดือนหลังเดือนนี้เป็นจองล่วงหน้าแทน
+- เปิดเร็วขึ้น: ใช้ `tailwind.css` ที่สร้างไว้แล้วแทน Tailwind CDN (ซึ่งต้องคอมไพล์สไตล์ในมือถือทุกครั้ง), Chart.js เก็บในเว็บเองและโหลดแบบ defer, ฟอนต์ไม่บล็อกหน้า, preconnect ไป Apps Script
+- ใช้ได้ตอนไม่มีเน็ต (ลิฟต์ / ชั้นใต้ดิน): เปิดแอปได้, เห็นรายชื่อสัตว์ + วิธีดูแล + Jobs + รูปที่เคยเปิดแล้ว, มีแถบ 📴 แทน popup error (ยังบันทึกไม่ได้ตอนออฟไลน์) และอัปเดตเองเมื่อเน็ตกลับมา
+
+**2026-12-23 (ตรวจบั๊ก)**
+- ความปลอดภัย: ลิงก์ `/exec` ไม่เสิร์ฟหน้าเว็บแล้ว (เดิมเปิดลิงก์แล้วเห็นข้อมูลทั้งหมดและเรียกฟังก์ชันได้โดยไม่ต้องใช้รหัส) + เพิ่ม `rotateApiKey` สำหรับเปลี่ยนรหัส
+- โน้ตใน Animals Lover (รหัส buzzer / lockbox) แสดงบนการ์ดเสมอและแก้ไขได้ (เดิมถูกซ่อนเมื่อมี PetCareLog)
+- แก้ไขสัตว์แล้วไม่เขียนเลขห้องทับ "Address / unit" ใน PetCareLog (เดิมรหัส buzzer ในช่องนั้นหาย) — มีช่องของตัวเองในฟอร์ม
+- หน้าต่าง Jobs: คำตอบที่มาช้าของสัตว์ตัวก่อนไม่แสดงในหน้าต่างของตัวใหม่ และเซิร์ฟเวอร์ไม่ยอมย้ายงานไปสัตว์ตัวอื่น
+- Jobs: ช่อง Sessions (ค่าเริ่มต้น = จำนวนวัน) แทนการบันทึก 1 ทุกครั้ง
+- แคชข้อมูลแบ่งชิ้นเล็กลง (ภาษาไทย 3 ไบต์/ตัว เกินขีดจำกัด 100KB แล้วแคชไม่ทำงาน)
+- ที่อยู่แสดงแม้ไม่มี Location, ค้นหาด้วยห้อง/ที่อยู่/โน้ตได้, สรุปการดูแลมีคืนกุญแจ/ประตู/ที่ซ่อน/สัตวแพทย์
+- ปุ่มรีเฟรชดึงรูปเพิ่มเติมใหม่ด้วย, หมวดหมู่ว่างไม่ถูกบันทึกเป็น "Pet", โป๊กเกอร์เรียงรอบ 10 หลัง 9 ถูก, สินค้าไม่มีรูปแสดง 📦, ล็อกเวอร์ชัน Chart.js
 
 **2026-12-20**
 - เพิ่มลงหน้าจอโฮมแล้วเปิดเต็มจอเป็นเว็บแอปได้บน iPhone iOS ต่ำกว่า 26: เพิ่ม meta tag `apple-mobile-web-app-capable` และไฟล์ `manifest.json` (display: standalone) แบบเดียวกับ Wallet ไม่ต้อง deploy Apps Script ใหม่
@@ -62,13 +76,27 @@ Pet Sitter, Inventory & Poker Manager — Google Apps Script web app ที่�
 - ID ใหม่เป็นแบบ 8 ตัว hex ไม่ซ้ำ, ใช้ timezone ของชีต, ล็อกการเขียนกันข้อมูลชนกัน
 - ทุกปุ่มแสดง error ถ้าบันทึกไม่สำเร็จ (ไม่หมุนค้าง), ชื่อที่มี ' ไม่ทำให้ปุ่มเสีย
 
+## สไตล์ (tailwind.css) และเทสต์
+
+`tailwind.css` มีเฉพาะ class ที่ใช้ใน `index.html` — **เพิ่มหรือเปลี่ยน class ใน index.html แล้วต้องสร้างใหม่** ไม่งั้นสไตล์ใหม่จะไม่ขึ้น:
+
+```
+npm install          # ครั้งแรกครั้งเดียว
+npm run build:css    # สร้าง tailwind.css ใหม่ และเปลี่ยน ?v= ใน index.html ให้มือถือโหลดไฟล์ใหม่
+npm test             # Code.gs + เช็กว่า tailwind.css ตรงกับ index.html + หน้าเว็บใน Chrome (ต้องมี Python Playwright)
+```
+
 ## วิธี deploy
 
+หน้าเว็บ (`index.html`, `tailwind.css`, `sw.js`) อัปเดตเองเมื่อ push ขึ้น GitHub (มือถือได้ฉบับใหม่เมื่อเปิดแอปตอนมีเน็ต) ส่วน Apps Script ต้องทำเองเมื่อ `Code.gs` เปลี่ยน:
+
 1. เปิดชีต Van BIz → **Extensions → Apps Script**
-2. วางโค้ดจาก `apps-script/Code.gs` และ `apps-script/Index.html` ทับไฟล์เดิม แล้วกด Save
+2. วางโค้ดจาก `apps-script/Code.gs` ทับไฟล์ Code.gs เดิม แล้วกด Save (ไฟล์ Index.html ใน Apps Script ไม่ได้ใช้แล้ว จะลบหรือเก็บไว้ก็ได้)
 3. **ครั้งแรกครั้งเดียว:** เลือกฟังก์ชัน `setupApiKey` → กด Run → ดูรหัสเข้าใช้ใน Execution log
 4. **Deploy → Manage deployments** → ✏️ แก้ deployment เดิม → Version: **New version**, Execute as: **Me**, Who has access: **Anyone** → Deploy
    (ลิงก์ `/exec` เดิมไม่เปลี่ยน)
 5. เปิด https://thampofficial.github.io/VanBiz/ แล้วใส่รหัสจากข้อ 3
 
-ข้อมูลในชีตปลอดภัยแม้ repo เป็น Public เพราะ API ตอบเฉพาะคำขอที่มีรหัสถูกต้อง และรหัสเก็บใน Script Properties ไม่ได้อยู่ในโค้ด
+**เปลี่ยนรหัสเข้าใช้:** เลือกฟังก์ชัน `rotateApiKey` → Run → รหัสใหม่อยู่ใน Execution log (รหัสเก่าใช้ไม่ได้ทันที) แล้วกด 🔑 ในแอปเพื่อใส่รหัสใหม่ในแต่ละเครื่อง
+
+ข้อมูลในชีตปลอดภัยแม้ repo เป็น Public เพราะลิงก์ `/exec` ตอบเฉพาะคำขอที่มีรหัสถูกต้อง และรหัสเก็บใน Script Properties ไม่ได้อยู่ในโค้ด

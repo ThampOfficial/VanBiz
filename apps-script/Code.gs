@@ -8,8 +8,8 @@ const CONFIG = {
   SPREADSHEET_ID: '13xd4rQNvrmNIuQMhsEr2OBGTShxgcWxsbk9ghfMz8Xw',
   ANIMALS_LOVER_FOLDER_ID: '1QL-6aY3J3yVgi982dTB9PBfCOteShIxe', // โฟลเดอร์ Animals Lover_Images (รูปหน้าปกสัตว์)
   ANIMAL_PHOTOS_FOLDER_ID: '1Sz3uO7AaMH1x7fvQCLsHJsWdfZdkb22Q',  // โฟลเดอร์ AnimalPhotos_Images (รูปเพิ่มเติมสัตว์)
-  PRODUCTS_FOLDER_ID: '1nNZ6XoFefxTW1MrGh5olGUlRNxhiQkJ4',
-  CARE_PHOTOS_FOLDER_ID: '1eRoMGyfwhYHKa46zzxZH1mX_DpkDdE7w',     // โฟลเดอร์ PetCareLog_Images (รูปจุดวางอาหาร/น้ำ/ถังขยะ/ทรายแมว)        // โฟลเดอร์ Products_Images (รูปสินค้า)
+  PRODUCTS_FOLDER_ID: '1nNZ6XoFefxTW1MrGh5olGUlRNxhiQkJ4',        // โฟลเดอร์ Products_Images (รูปสินค้า)
+  CARE_PHOTOS_FOLDER_ID: '1eRoMGyfwhYHKa46zzxZH1mX_DpkDdE7w',     // โฟลเดอร์ PetCareLog_Images (รูปจุดวางอาหาร/น้ำ/ถังขยะ/ทรายแมว)
   SHEETS: {
     PRODUCTS: 'Products',
     PETS: 'Animals Lover',
@@ -22,11 +22,12 @@ const CONFIG = {
   CHIPS_PER_CAD: 100   // 100 Chips = C$1
 };
 
+// ลิงก์ /exec ใช้เป็น API ให้หน้าเว็บบน GitHub Pages เท่านั้น (doPost + รหัสเข้าใช้)
+// ห้ามเสิร์ฟหน้าเว็บด้วย HtmlService: หน้าแบบนั้นเรียกฟังก์ชันฝั่งเซิร์ฟเวอร์ได้ทุกตัวผ่าน google.script.run
+// โดยไม่ต้องใช้รหัส และลิงก์ /exec อยู่ในโค้ดบน GitHub ที่เป็น Public
 function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('Pet Sitter, Inventory & Poker Manager')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  return ContentService.createTextOutput('VanBiz API — เปิดแอปที่ https://thampofficial.github.io/VanBiz/')
+    .setMimeType(ContentService.MimeType.TEXT);
 }
 
 function ss_() {
@@ -146,7 +147,9 @@ function parseDate_(v) {
 // ============================================================
 //  แคช (CacheService) — ทำให้โหลดเร็ว ไม่ต้องสแกน Drive / อ่านชีตทุกครั้ง
 // ============================================================
-const CACHE_CHUNK_ = 90000;   // CacheService เก็บได้ไม่เกิน 100KB ต่อ key จึงแบ่งเป็นชิ้น
+// CacheService เก็บได้ไม่เกิน 100KB ต่อ key จึงแบ่งเป็นชิ้น — นับเป็นตัวอักษร แต่ภาษาไทย 1 ตัว = 3 ไบต์
+// 25,000 ตัวอักษร × 3 ไบต์ = 75KB จึงยังไม่เกินแม้ข้อความเป็นภาษาไทยทั้งหมด
+const CACHE_CHUNK_ = 25000;
 const DATA_TTL_ = 600;        // ข้อมูลชีต: 10 นาที (กดรีเฟรชเพื่อดึงใหม่ทันที)
 const MAP_TTL_ = 21600;       // รายชื่อไฟล์รูปใน Drive: 6 ชั่วโมง
 const DATA_KEYS_ = ['pets', 'products', 'summary', 'poker', 'photos'];
@@ -402,6 +405,10 @@ function formatCareLogSummary(c) {
   if (c.avoidFood) logParts.push('⛔ ห้ามกิน: ' + c.avoidFood);
   if (c.litterLocation) logParts.push('🧹 กระบะทราย: ' + c.litterLocation);
   if (c.medication) logParts.push('💊 ยา: ' + c.medication);
+  if (c.keyReturn) logParts.push('🔑 คืนกุญแจ: ' + c.keyReturn);
+  if (c.doorBalconyWindow) logParts.push('🚪 ประตู/ระเบียง/หน้าต่าง: ' + c.doorBalconyWindow);
+  if (c.hidingPlace) logParts.push('🙈 ที่ซ่อน: ' + c.hidingPlace);
+  if (c.vetEmergency) logParts.push('🏥 สัตวแพทย์/ฉุกเฉิน: ' + c.vetEmergency);
   if (c.specialInstruction) logParts.push('⚠️ คำสั่งพิเศษ: ' + c.specialInstruction);
   if (c.notes) logParts.push('📝 โน้ต: ' + c.notes);
   return logParts.join('\n');
@@ -418,6 +425,7 @@ function getJobNetTotal_(r) {
 
 // === Pet Sitter Data API ===
 function getPetSitterData(force) {
+  if (force) cacheRemove_(['photos']); // ปุ่มรีเฟรช: ดึงรูปเพิ่มเติมใหม่ด้วย (เผื่อเพิ่มรูปผ่าน AppSheet)
   return cached_('pets', force, () => withFreshMapOnMiss_(['fm_cover', 'fm_care'], getPetSitterData_));
 }
 
@@ -439,23 +447,23 @@ function getPetSitterData_() {
     const name = toText_(r[1]);
     if (!name && !toText_(r[0])) return;
 
-    const category = toText_(r[2]) || 'Pet';
+    const category = toText_(r[2]); // ว่างได้ (หน้าเว็บแสดง "Pet" แทน) — ไม่เติมค่าให้ เพื่อไม่ให้บันทึกกลับลงชีตตอนแก้ไข
     let image = resolveCoverPhotoUrl_(toText_(r[3]), fileMap, id);
 
     const owner = toText_(r[4]);
     const location = toText_(r[5]);
     const room = toText_(r[6]);
-    const sheetNote = toText_(r[7]);
+    const sheetNote = toText_(r[7]); // Note ใน Animals Lover (มักเป็นรหัส buzzer / lockbox) แสดงแยกเสมอ
 
     const careDetail = careLogMap[id.toLowerCase()] || {};
-    const formattedNote = formatCareLogSummary(careDetail) || sheetNote;
     const stat = petStats[id.toLowerCase()] || { totalRevenue: 0, serviceTypes: [], newestJobDate: '', newestJobPrice: 0, sortDateKey: '1970-01-01', byType: {} };
 
     out.push({
       id: id, name: name, category: category, serviceTypes: stat.serviceTypes,
       totalRevenue: stat.totalRevenue, newestJobDate: stat.newestJobDate, newestJobPrice: stat.newestJobPrice,
       sortDateKey: stat.sortDateKey, byType: stat.byType, image: image, owner: owner, location: location, room: room,
-      note: formattedNote, careDetail: careDetail
+      // note: หน้าเว็บเวอร์ชันเก่าอ่านแค่ช่องนี้ จึงยังใช้ Note ของ Animals Lover แทนเมื่อไม่มีบันทึกการดูแล
+      sheetNote: sheetNote, note: formatCareLogSummary(careDetail) || sheetNote, careDetail: careDetail
     });
   });
 
@@ -523,6 +531,7 @@ function updateAnimal(data) {
     sh.getRange(row, 2, 1, 1).setValue(data.name || '');
     sh.getRange(row, 3, 1, 1).setValue(data.category || '');
     sh.getRange(row, 5, 1, 3).setValues([[data.owner || '', data.location || '', data.room || '']]);
+    if (data.note !== undefined) sh.getRange(row, 8).setValue(data.note || ''); // ส่งมาเฉพาะเมื่อหน้าเว็บรู้ค่าเดิมแล้ว
     if (data.image && data.image.base64) {
       const fileName = data.id + '.Picture.' + Date.now() + '.' + fileExt_(data.image.fileName, data.image.mimeType);
       const file = saveImageToFolder_(data.image, CONFIG.ANIMALS_LOVER_FOLDER_ID, fileName);
@@ -560,7 +569,8 @@ function savePetCareLog_(data) {
   };
   row[0] = toText_(row[0]) || c.logId || newId_(sh);
   row[1] = data.id;
-  set(2, data.room);                 // Address / unit
+  set(2, c.addressUnit);             // Address / unit (ช่องของ PetCareLog เอง ไม่ใช่เลขห้องใน Animals Lover)
+  if (!foundRow && !toText_(row[2])) row[2] = data.room || '';
   set(3, c.visitDates);              // Visit date(s)
   set(4, c.timeOfDay);               // Time of the day
   set(5, c.wetFood);                 // Wet food
@@ -615,7 +625,7 @@ function addAnimal(data) {
       addToFolderMap_('fm_cover', file);
       imagePath = 'Animals Lover_Images/' + file.getName();
     }
-    sh.appendRow([id, data.name, data.category || 'Cat', imagePath, data.owner || '', data.location || '', data.room || '', '']);
+    sh.appendRow([id, data.name, data.category || 'Cat', imagePath, data.owner || '', data.location || '', data.room || '', data.note || '']);
     data.id = id;
     savePetCareLog_(data);
     SpreadsheetApp.flush();
@@ -650,6 +660,31 @@ function uploadExtraPhoto(data) {
   return { ok: true, photos: getPetExtraPhotos(data.petId) };
 }
 
+// ลบรูปเพิ่มเติม: ลบแถวใน AnimalPhotos และย้ายไฟล์ใน Drive ไปถังขยะ (กู้คืนได้ใน 30 วัน)
+function deleteExtraPhoto(petId, url) {
+  const fileId = extractDriveId_(url);
+  if (!petId || !fileId) throw new Error('ข้อมูลไม่ครบถ้วน');
+  withLock_(() => {
+    const sh = ss_().getSheetByName(CONFIG.SHEETS.PHOTOS);
+    const lastRow = sh ? sh.getLastRow() : 0;
+    const values = lastRow >= 2 ? sh.getRange(2, 1, lastRow - 1, 3).getValues() : [];
+    const fileMap = getAnimalPhotosFileMap_();
+    let found = 0;
+    for (let i = 0; i < values.length; i++) {
+      if (fileIdFromPath_(toText_(values[i][2]), fileMap) !== fileId) continue;
+      if (toText_(values[i][1]).toLowerCase() !== String(petId).toLowerCase()) throw new Error('รูปนี้เป็นของสัตว์ตัวอื่น');
+      found = i + 2;
+      break;
+    }
+    if (!found) throw new Error('ไม่พบรูปนี้ในชีต AnimalPhotos');
+    sh.deleteRow(found);
+    try { DriveApp.getFileById(fileId).setTrashed(true); } catch (e) {}
+    SpreadsheetApp.flush();
+    invalidate_();
+  });
+  return { ok: true, photos: getPetExtraPhotos(petId) };
+}
+
 function getPetJobs(petId) {
   const ss = ss_();
   const sh = ss.getSheetByName(CONFIG.SHEETS.JOBS);
@@ -664,6 +699,7 @@ function getPetJobs(petId) {
         jobId: toText_(r[0]) || ('job-' + (idx + 2)),
         petId: toText_(r[1]),
         type: toText_(r[2]) || 'Dropin Visit',
+        sessions: toNumber_(r[3]),
         startDate: fmtDate_(r[4]),
         endDate: fmtDate_(r[5]),
         price: toNumber_(r[6]),
@@ -680,6 +716,13 @@ function getPetJobs(petId) {
   return out;
 }
 
+// จำนวนวันนับรวมวันแรกและวันสุดท้าย (เหมือนคอลัมน์ Sessions ของข้อมูลเดิม เช่น 26 ก.พ.–9 มี.ค. = 12)
+function inclusiveDays_(start, end) {
+  const a = parseDate_(start), b = parseDate_(end) || a;
+  if (!a) return 1;
+  return Math.max(1, Math.round((b.getTime() - a.getTime()) / 86400000) + 1);
+}
+
 function saveJob(data) {
   if (!data || !data.petId) throw new Error('ข้อมูลสัตว์เลี้ยงไม่ครบถ้วน');
   if (!data.startDate) throw new Error('กรุณาเลือกวันเริ่มงาน');
@@ -693,19 +736,43 @@ function saveJob(data) {
       sh.appendRow(['JobID', 'AnimalID', 'ServiceType', 'Sessions', 'Date From', 'Date To', 'Price', 'Tip', 'Pick up Price', 'Cost', 'Source', 'Note']);
     }
     const price = toNumber_(data.price), tip = toNumber_(data.tip), pickup = toNumber_(data.pickupPrice), cost = toNumber_(data.cost);
+    const sessions = toNumber_(data.sessions);
     const foundRow = data.jobId ? findRowById_(sh, data.jobId, 1) : 0;
     if (foundRow) {
-      // ไม่แตะคอลัมน์ Sessions (D) และ Source (K) ของเดิม
+      // กันงานย้ายไปอยู่กับสัตว์ตัวอื่นโดยไม่ตั้งใจ (เช่นสลับหน้าต่างสัตว์เร็วๆ ระหว่างโหลด)
+      const ownerId = toText_(sh.getRange(foundRow, 2).getValue());
+      if (ownerId && ownerId.toLowerCase() !== String(data.petId).toLowerCase()) {
+        throw new Error('Job ' + data.jobId + ' เป็นของสัตว์ตัวอื่น — ปิดหน้าต่างแล้วเปิดสัตว์ตัวนั้นใหม่');
+      }
+      // ไม่แตะคอลัมน์ Source (K) ของเดิม; Sessions (D) แก้เฉพาะเมื่อส่งมา
       sh.getRange(foundRow, 2, 1, 2).setValues([[data.petId, data.serviceType || 'Dropin Visit']]);
+      if (sessions) sh.getRange(foundRow, 4).setValue(sessions);
       sh.getRange(foundRow, 5, 1, 6).setValues([[data.startDate, endDate, price, tip, pickup, cost]]);
       if (data.note !== undefined) sh.getRange(foundRow, 12).setValue(data.note || '');
     } else {
-      sh.appendRow([newId_(sh), data.petId, data.serviceType || 'Dropin Visit', 1, data.startDate, endDate, price, tip, pickup, cost, '', data.note || '']);
+      sh.appendRow([newId_(sh), data.petId, data.serviceType || 'Dropin Visit', sessions || inclusiveDays_(data.startDate, endDate),
+        data.startDate, endDate, price, tip, pickup, cost, '', data.note || '']);
     }
     SpreadsheetApp.flush();
     invalidate_();
   });
   return { ok: true, jobs: getPetJobs(data.petId), pets: getPetSitterData() };
+}
+
+// ลบ Job (ต้องเป็นของสัตว์ตัวที่ส่งมา)
+function deleteJob(jobId, petId) {
+  if (!jobId || !petId) throw new Error('ข้อมูลไม่ครบถ้วน');
+  withLock_(() => {
+    const sh = ss_().getSheetByName(CONFIG.SHEETS.JOBS);
+    const row = findRowById_(sh, jobId, 1);
+    if (!row) throw new Error('ไม่พบ Job ID: ' + jobId);
+    const ownerId = toText_(sh.getRange(row, 2).getValue());
+    if (ownerId.toLowerCase() !== String(petId).toLowerCase()) throw new Error('Job ' + jobId + ' เป็นของสัตว์ตัวอื่น');
+    sh.deleteRow(row);
+    SpreadsheetApp.flush();
+    invalidate_();
+  });
+  return { ok: true, jobs: getPetJobs(petId), pets: getPetSitterData() };
 }
 
 function getProducts(force) {
@@ -809,8 +876,12 @@ function getRevenueSummary_(force) {
   const monthlyData = {};
 
   const ensureMonthKey = (m) => {
-    if (!monthlyData[m]) monthlyData[m] = { Dropin: 0, Boarding: 0, Walking: 0, Selling: 0, PetSitterAll: 0, ProductProfit: 0, PetProfit: 0 };
+    if (!monthlyData[m]) monthlyData[m] = { Dropin: 0, Boarding: 0, Walking: 0, Selling: 0, PetSitterAll: 0, ProductProfit: 0, PetProfit: 0, PetBooked: 0, SoldCount: 0 };
   };
+  // วันหลังวันนี้ = จองล่วงหน้า (ยังไม่ได้ทำ) ส่วนวันนี้และก่อนหน้า = ได้แล้ว
+  const asOf = fmtDate_(new Date());
+  const today = parseDate_(asOf);
+  let totalPetBooked = 0;
 
   products.forEach(p => {
     if (p.sold) {
@@ -822,6 +893,7 @@ function getRevenueSummary_(force) {
       ensureMonthKey(monthKey);
       monthlyData[monthKey].Selling += p.salePrice;
       monthlyData[monthKey].ProductProfit += profit;
+      monthlyData[monthKey].SoldCount++;
     }
   });
 
@@ -848,6 +920,10 @@ function getRevenueSummary_(force) {
             ensureMonthKey(monthKey);
             monthlyData[monthKey].PetSitterAll += dailyRate;
             monthlyData[monthKey].PetProfit += dailyRate;
+            if (curr.getTime() > today.getTime()) {
+              monthlyData[monthKey].PetBooked += dailyRate;
+              totalPetBooked += dailyRate;
+            }
             if (serviceType.includes('drop')) monthlyData[monthKey].Dropin += dailyRate;
             else if (serviceType.includes('board')) monthlyData[monthKey].Boarding += dailyRate;
             else if (serviceType.includes('walk')) monthlyData[monthKey].Walking += dailyRate;
@@ -859,7 +935,10 @@ function getRevenueSummary_(force) {
   }
 
   return {
+    asOf: asOf,
     totalPetProfit: totalPetProfit,
+    totalPetEarned: totalPetProfit - totalPetBooked,
+    totalPetBooked: totalPetBooked,
     totalProductProfit: totalProductProfit,
     netProfit: totalPetProfit + totalProductProfit,
     totalCost: totalCost,
@@ -980,6 +1059,8 @@ const API_FUNCS_ = {
   uploadExtraPhoto: uploadExtraPhoto,
   getPetJobs: getPetJobs,
   saveJob: saveJob,
+  deleteJob: deleteJob,
+  deleteExtraPhoto: deleteExtraPhoto,
   getProducts: getProducts,
   addProduct: addProduct,
   updateProduct: updateProduct,
@@ -1006,6 +1087,14 @@ function doPost(e) {
     out = { ok: false, error: (err && err.message) ? err.message : String(err) };
   }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// เปลี่ยนรหัสเข้าใช้: รันใน Apps Script editor แล้วดูรหัสใหม่ใน Execution log (รหัสเก่าใช้ไม่ได้ทันที)
+function rotateApiKey() {
+  const key = Utilities.getUuid().replace(/-/g, '').substring(0, 12);
+  PropertiesService.getScriptProperties().setProperty('API_KEY', key);
+  Logger.log('รหัสเข้าใช้ VanBiz ใหม่ (API_KEY): ' + key);
+  return key;
 }
 
 // รันครั้งเดียวใน Apps Script editor: สร้างรหัสเข้าใช้ แล้วดูรหัสใน Execution log

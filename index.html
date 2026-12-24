@@ -12,9 +12,14 @@
   <meta name="theme-color" content="#4f46e5">
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- สไตล์ของแอปเอง (เปิดเร็วกว่าโหลด Tailwind จาก CDN และใช้ได้ตอนออฟไลน์) — เพิ่ม class ใหม่แล้วต้องรัน: npm run build:css -->
+  <link rel="stylesheet" href="tailwind.css?v=a7e2b540fe">
+  <link rel="preconnect" href="https://script.google.com">
+  <link rel="preconnect" href="https://script.googleusercontent.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <!-- ฟอนต์ไม่บล็อกการแสดงหน้า: ระหว่างรอใช้ฟอนต์ของเครื่อง -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+  <script defer src="vendor/chart.umd.js?v=4.4.1"></script>
   <style>
     body { font-family: 'Noto Sans Thai', system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
     .fade-in { animation: fade .25s ease; }
@@ -40,6 +45,12 @@
       <button id="tab-inventory" onclick="switchTab('inventory')" class="flex-1 py-2.5 text-center font-semibold border-b-2 border-transparent text-indigo-200 hover:text-white">📦 คลังสินค้า</button>
       <button id="tab-dashboard" onclick="switchTab('dashboard')" class="flex-1 py-2.5 text-center font-semibold border-b-2 border-transparent text-indigo-200 hover:text-white">📊 ภาพรวมกำไร</button>
       <button id="tab-poker" onclick="switchTab('poker')" class="flex-1 py-2.5 text-center font-semibold border-b-2 border-transparent text-indigo-200 hover:text-white">♠️ Poker Tracker</button>
+    </div>
+    <div id="offlineBanner" class="hidden bg-amber-100 text-amber-900 border-b border-amber-200 text-xs">
+      <div class="max-w-4xl mx-auto px-4 py-1.5 flex items-center justify-between gap-2">
+        <span>📴 ไม่มีเน็ต — แสดงข้อมูลล่าสุดที่เก็บไว้ในเครื่อง (ยังบันทึกไม่ได้)</span>
+        <button onclick="reloadVisible()" class="shrink-0 font-semibold underline">ลองใหม่</button>
+      </div>
     </div>
   </header>
 
@@ -97,26 +108,34 @@
 
     <!-- PAGE 3: Dashboard & Profit Summary -->
     <div id="page-dashboard" class="hidden space-y-4 fade-in">
-      <h2 class="text-base font-bold">📊 ภาพรวมกำไรสุทธิ (สกุลเงิน CAD)</h2>
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base font-bold">📊 ภาพรวมกำไร (CAD)</h2>
+        <select id="dashYear" onchange="renderDashboard()" aria-label="เลือกปี" class="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-400">
+          <option value="all">ทุกปี</option>
+        </select>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
         <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-          <div class="text-xs text-slate-500 font-medium">กำไรสุทธิรวมทั้งหมด</div>
-          <div id="kpiNetProfit" class="text-lg font-bold text-indigo-600 mt-0.5">$0.00 CAD</div>
+          <div class="text-xs text-indigo-600 font-bold">💰 ได้แล้ว (ถึงวันนี้)</div>
+          <div id="kpiEarned" class="text-lg font-bold text-indigo-700 mt-0.5">$0.00 CAD</div>
+          <div id="kpiEarnedNote" class="text-[11px] text-slate-500 mt-0.5"></div>
         </div>
         <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-          <div class="text-xs text-indigo-600 font-bold">🐾 กำไร Pet Sitter</div>
+          <div class="text-xs text-violet-600 font-bold">🗓️ จองล่วงหน้า</div>
+          <div id="kpiBooked" class="text-lg font-bold text-violet-700 mt-0.5">$0.00 CAD</div>
+          <div id="kpiBookedNote" class="text-[11px] text-slate-500 mt-0.5"></div>
+        </div>
+        <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
+          <div class="text-xs text-indigo-600 font-bold">🐾 Pet Sitter (ได้แล้ว)</div>
           <div id="kpiPetProfit" class="text-lg font-bold text-indigo-700 mt-0.5">$0.00 CAD</div>
         </div>
         <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-          <div class="text-xs text-emerald-600 font-bold">📦 กำไร Product Selling</div>
+          <div class="text-xs text-emerald-600 font-bold">📦 กำไรขายของ</div>
           <div id="kpiProductProfit" class="text-lg font-bold text-emerald-700 mt-0.5">$0.00 CAD</div>
+          <div id="kpiSoldCount" class="text-[11px] text-slate-500 mt-0.5"></div>
         </div>
         <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-          <div class="text-xs text-slate-500 font-medium">สินค้าขายแล้ว</div>
-          <div id="kpiSoldCount" class="text-lg font-bold text-slate-800 mt-0.5">0 รายการ</div>
-        </div>
-        <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-          <div class="text-xs text-sky-600 font-bold">📅 กำไรเดือนนี้</div>
+          <div class="text-xs text-sky-600 font-bold">📅 ได้แล้วเดือนนี้</div>
           <div id="kpiThisMonth" class="text-lg font-bold text-sky-700 mt-0.5">$0.00 CAD</div>
           <div id="kpiThisMonthNote" class="text-[11px] text-slate-500 mt-0.5"></div>
         </div>
@@ -133,7 +152,7 @@
           <div class="relative w-full h-64"><canvas id="chartOverall"></canvas></div>
         </div>
         <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
-          <h3 class="text-sm font-bold text-indigo-700">🐾 2. รายได้งาน Pet Sitter รวมทั้งหมด</h3>
+          <h3 class="text-sm font-bold text-indigo-700">🐾 2. รายได้งาน Pet Sitter (ได้แล้ว / จองล่วงหน้า)</h3>
           <div class="relative w-full h-56"><canvas id="chartPetSitter"></canvas></div>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -268,17 +287,23 @@
 
         <div class="grid grid-cols-2 gap-2">
           <div>
-            <label class="block text-xs font-medium mb-1">สถานที่ / Location</label>
+            <label class="block text-xs font-medium mb-1">ที่อยู่ / Location</label>
             <input type="text" id="an_location" placeholder="เช่น Burnaby" class="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400">
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Address / Unit (ห้อง)</label>
+            <label class="block text-xs font-medium mb-1">ห้อง / ยูนิต (Room number)</label>
             <input type="text" id="an_room" placeholder="เช่น #402, Key 1234" class="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400">
           </div>
         </div>
 
+        <div>
+          <label class="block text-xs font-medium mb-1">📌 โน้ต / รหัสเข้าตึก (buzzer, lockbox)</label>
+          <textarea id="an_note" rows="2" placeholder="เช่น Buzz 1234, lockbox 0000" class="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400 disabled:bg-slate-100"></textarea>
+        </div>
+
         <div class="border-t pt-2 space-y-2">
           <div class="text-xs font-bold text-indigo-700">📋 รายละเอียดการดูแล (PetCareLog)</div>
+          <div><label class="block text-[11px] text-slate-600 mb-1">Address / unit (ในบันทึกการดูแล)</label><input type="text" id="cl_addressUnit" placeholder="เช่น 123 Main St, Buzz 1234" class="w-full rounded-xl border border-slate-300 px-2 py-1 text-xs"></div>
           <div class="grid grid-cols-2 gap-2">
             <div><label class="block text-[11px] text-slate-600 mb-1">Time of the day</label><input type="text" id="cl_timeOfDay" placeholder="Morning / Evening" class="w-full rounded-xl border border-slate-300 px-2 py-1 text-xs"></div>
             <div><label class="block text-[11px] text-slate-600 mb-1">Visit date(s)</label><input type="text" id="cl_visitDates" placeholder="2026-10-16" class="w-full rounded-xl border border-slate-300 px-2 py-1 text-xs"></div>
@@ -401,9 +426,15 @@
             <input type="date" id="j_endDate" required class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
           </div>
         </div>
-        <div>
-          <label class="block text-[11px] font-medium mb-1">โน้ต</label>
-          <input type="text" id="j_note" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block text-[11px] font-medium mb-1">จำนวนครั้ง (Sessions)</label>
+            <input type="number" id="j_sessions" min="1" step="1" inputmode="numeric" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+          </div>
+          <div class="col-span-2">
+            <label class="block text-[11px] font-medium mb-1">โน้ต</label>
+            <input type="text" id="j_note" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+          </div>
         </div>
 
         <button type="submit" id="j_submitBtn" class="w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 text-xs shadow mt-1">
@@ -558,6 +589,7 @@
   <div id="lightbox" class="hidden fixed inset-0 z-[70] bg-black/90 flex flex-col items-center justify-center p-4" onclick="closeLightbox()">
     <img id="lightboxImg" class="max-h-[85vh] max-w-full rounded-xl object-contain" referrerpolicy="no-referrer">
     <div id="lightboxCaption" class="text-white text-sm mt-3"></div>
+    <button type="button" id="lightboxDelete" onclick="event.stopPropagation(); deleteLightboxPhoto()" class="hidden mt-3 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold px-4 py-1.5 shadow">🗑️ ลบรูปนี้</button>
   </div>
 
   <!-- Modal: รหัสเข้าใช้ (เฉพาะตอนเปิดจาก GitHub Pages) -->
@@ -629,7 +661,7 @@ function submitLogin(e) {
 // - เปิดจากลิงก์ Apps Script: ใช้ google.script.run
 // - เปิดจาก GitHub Pages: ส่ง fetch ไปที่ API_URL พร้อมรหัสเข้าใช้
 function callServer(fnName, args, onOk, onFail) {
-  var fail = function(msg) { if (onFail) onFail(msg); else alert('เกิดข้อผิดพลาด: ' + msg); };
+  var fail = function(msg, offline) { if (onFail) onFail(msg, !!offline); else alert('เกิดข้อผิดพลาด: ' + msg); };
   if (!IN_APPS_SCRIPT) {
     var key = getApiKey();
     if (!key) { pendingAfterLogin.push(function() { callServer(fnName, args, onOk, onFail); }); showLogin(); return; }
@@ -640,8 +672,9 @@ function callServer(fnName, args, onOk, onFail) {
     })
       .then(function(r) { return r.text(); })
       .then(function(t) {
+        showOffline(false);
         var res;
-        try { res = JSON.parse(t); } catch (e) { throw new Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (ตรวจว่า Deploy เป็น New version และ Who has access = Anyone แล้ว)'); }
+        try { res = JSON.parse(t); } catch (e) { return fail('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (ตรวจว่า Deploy เป็น New version และ Who has access = Anyone แล้ว)'); }
         if (res.ok) { if (onOk) onOk(res.data); return; }
         if (res.error === 'UNAUTHORIZED') {
           setApiKey('');
@@ -650,13 +683,12 @@ function callServer(fnName, args, onOk, onFail) {
           return;
         }
         fail(res.error);
-      })
-      .catch(function(err) {
-        var m = err && err.message ? err.message : String(err);
-        if (/failed to fetch|networkerror|load failed/i.test(m)) {
-          m = 'ต่อ Apps Script ไม่ได้ — ตรวจใน Deploy → Manage deployments ว่า Execute as = Me, Who has access = Anyone และลิงก์ /exec ตรงกับที่ตั้งไว้ (กด 🔑 มุมขวาบนเพื่อแก้ลิงก์)';
-        }
-        fail(m);
+      }, function(err) {
+        // fetch ล้ม = เน็ตหลุด หรือ Apps Script ไม่ยอมให้ต่อ (ตั้งค่า Deploy ผิด)
+        var m = navigator.onLine === false ? 'ไม่มีเน็ตตอนนี้ — ลองใหม่เมื่อมีสัญญาณ'
+          : 'ต่อเน็ตหรือ Apps Script ไม่ได้ — ถ้าเน็ตปกติ ให้ตรวจใน Deploy → Manage deployments ว่า Execute as = Me, Who has access = Anyone และลิงก์ /exec ตรงกับที่ตั้งไว้ (กด 🔑 มุมขวาบนเพื่อแก้ลิงก์)';
+        if (!(err instanceof TypeError) && err && err.message) m += ' (' + err.message + ')';
+        fail(m, true);
       });
     return;
   }
@@ -725,15 +757,17 @@ function imgFallback(el) {
   if (step === 1 && el.dataset.full && el.src !== el.dataset.full) { el.src = el.dataset.full; return; }
   if (step <= 2 && id) { el.src = 'https://drive.google.com/thumbnail?id=' + id + '&sz=w400'; return; }
   el.onerror = null;
-  el.outerHTML = '<div class="h-20 w-20 rounded-xl shrink-0 bg-slate-100 flex items-center justify-center text-2xl">🐾</div>';
+  el.outerHTML = emptyImage(el.dataset.empty || '🐾');
 }
-function renderImage(url) {
+function emptyImage(icon) { return '<div class="h-20 w-20 rounded-xl shrink-0 bg-slate-100 flex items-center justify-center text-2xl">' + icon + '</div>'; }
+function renderImage(url, icon) {
+  icon = icon || '🐾';
   if (url && typeof url === 'string' && url.indexOf('http') === 0) {
-    return '<img src="' + esc(thumbUrl(url, 200)) + '" data-full="' + esc(url) + '" data-id="' + esc(driveId(url)) + '" ' +
+    return '<img src="' + esc(thumbUrl(url, 200)) + '" data-full="' + esc(url) + '" data-id="' + esc(driveId(url)) + '" data-empty="' + icon + '" ' +
       'onerror="imgFallback(this)" loading="lazy" decoding="async" ' +
       'class="h-20 w-20 rounded-xl shrink-0 bg-slate-100 object-cover" referrerpolicy="no-referrer">';
   }
-  return '<div class="h-20 w-20 rounded-xl shrink-0 bg-slate-100 flex items-center justify-center text-2xl">🐾</div>';
+  return emptyImage(icon);
 }
 
 // ===== แคชในเครื่อง: โชว์ข้อมูลล่าสุดทันที แล้วค่อยอัปเดตจากชีตเบื้องหลัง =====
@@ -750,7 +784,7 @@ function syncing(delta) {
 function fetchData(fnName, key, onData, onFail) {
   syncing(1);
   callServer(fnName, [FORCE], function(d) { syncing(-1); lsSet(key, d); onData(d); },
-    function(msg) { syncing(-1); if (onFail) onFail(msg); });
+    function(msg, offline) { syncing(-1); if (offline) showOffline(true); if (onFail) onFail(msg, offline); });
 }
 function setPets(d) { petsData = d || []; lsSet('pets', petsData); renderPets(); }
 function setProducts(d) { productsData = d || []; lsSet('products', productsData); renderProducts(); }
@@ -781,14 +815,21 @@ function switchTab(tab) {
   if (tab === 'poker') loadPoker();
 }
 
-function refreshData() {
-  FORCE = true;
+function reloadVisible() {
   if (!$('page-pets').classList.contains('hidden')) loadPetData();
   if (!$('page-inventory').classList.contains('hidden')) loadProducts();
   if (!$('page-dashboard').classList.contains('hidden')) loadDashboard();
   if (!$('page-poker').classList.contains('hidden')) loadPoker();
+}
+function refreshData() {
+  FORCE = true;
+  reloadVisible();
   FORCE = false;
 }
+
+function showOffline(on) { var el = $('offlineBanner'); if (el) el.classList.toggle('hidden', !on); }
+window.addEventListener('offline', function() { showOffline(true); });
+window.addEventListener('online', function() { reloadVisible(); });
 
 // === Pet Sitter Functions ===
 function loadPetData() {
@@ -796,7 +837,7 @@ function loadPetData() {
   if (cached && !petsData.length) { petsData = cached; renderPets(); }
   else if (!petsData.length) $('petList').innerHTML = '<div class="flex justify-center py-10"><div class="spinner"></div></div>';
   fetchData('getPetSitterData', 'pets', function(d) { setPets(d); prefetchOthers(); },
-    function(msg) { if (!petsData.length) $('petList').innerHTML = errorBox(msg); else alert('อัปเดตข้อมูลไม่สำเร็จ: ' + msg); });
+    function(msg, offline) { if (!petsData.length) $('petList').innerHTML = errorBox(msg); else if (!offline) alert('อัปเดตข้อมูลไม่สำเร็จ: ' + msg); });
 }
 
 function setPetFilter(cat) {
@@ -818,9 +859,9 @@ function renderPets() {
       if (currentPetFilter === 'walking' && !types.some(function(t) { return t.indexOf('walk') !== -1; })) return false;
     }
     if (!q) return true;
-    return String(p.name).toLowerCase().indexOf(q) !== -1 ||
-           String(p.owner).toLowerCase().indexOf(q) !== -1 ||
-           String(p.location).toLowerCase().indexOf(q) !== -1;
+    return [p.name, p.owner, p.location, p.room, p.careDetail && p.careDetail.addressUnit, p.sheetNote].some(function(v) {
+      return v && String(v).toLowerCase().indexOf(q) !== -1;
+    });
   });
 
   list.sort(function(a, b) {
@@ -870,8 +911,9 @@ function renderPets() {
           '<div class="text-xs text-slate-600 font-medium mt-0.5">👤 เจ้าของ: ' + esc(p.owner || '-') + '</div>' +
           '<div class="text-xs text-slate-600 font-medium mt-0.5">💰 รายได้รวม: ' + revText + '</div>' +
           newestJobText +
-          (p.location ? '<div class="text-xs text-slate-500 mt-1">📍 ที่อยู่: ' + esc(p.location) + (p.room ? ' (' + esc(p.room) + ')' : '') + '</div>' : '') +
-          (p.note ? '<div class="text-xs bg-slate-50 p-2 rounded-xl border border-slate-100 text-slate-600 mt-2 whitespace-pre-line">📋 <b>รายละเอียดการดูแล:</b>\n' + esc(p.note) + '</div>' : '') +
+          addressLine(p) +
+          (p.sheetNote ? '<div class="text-xs bg-amber-50 p-2 rounded-xl border border-amber-200 text-amber-900 mt-2 whitespace-pre-line">📌 ' + esc(p.sheetNote) + '</div>' : '') +
+          (p.note && p.note !== p.sheetNote ? '<div class="text-xs bg-slate-50 p-2 rounded-xl border border-slate-100 text-slate-600 mt-2 whitespace-pre-line">📋 <b>รายละเอียดการดูแล:</b>\n' + esc(p.note) + '</div>' : '') +
           carePhotoStrip(p) +
           '<button onclick="openJobsModal(\'' + jsq(p.id) + '\')" class="mt-2 w-full text-center py-1 text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-xl">📅 ดู Jobs & รูปภาพเพิ่มเติม</button>' +
         '</div>' +
@@ -880,7 +922,15 @@ function renderPets() {
   if ($('petList')) $('petList').innerHTML = html;
 }
 
-var CARE_FIELDS = ['timeOfDay', 'visitDates', 'wetFood', 'wetFoodBrand', 'dryFood', 'water', 'treat', 'avoidFood',
+function addressLine(p) {
+  var lc = function(v) { return String(v || '').trim().toLowerCase(); };
+  var text = p.location ? esc(p.location) + (p.room ? ' (' + esc(p.room) + ')' : '') : esc(p.room || '');
+  var careAddr = (p.careDetail && p.careDetail.addressUnit) || '';
+  if (careAddr && [lc(p.location), lc(p.room)].indexOf(lc(careAddr)) === -1) text += (text ? ' · ' : '') + esc(careAddr);
+  return text ? '<div class="text-xs text-slate-500 mt-1">📍 ที่อยู่: ' + text + '</div>' : '';
+}
+
+var CARE_FIELDS = ['addressUnit', 'timeOfDay', 'visitDates', 'wetFood', 'wetFoodBrand', 'dryFood', 'water', 'treat', 'avoidFood',
   'litterLocation', 'litterTrashBin', 'cleaningSupply', 'medication', 'vetEmergency', 'keyReturn',
   'doorBalconyWindow', 'hidingPlace', 'specialInstruction', 'notes'];
 
@@ -926,12 +976,28 @@ function resetCarePhotos(current) {
   renderCarePhotoTiles();
 }
 
-function openLightbox(url, caption) {
+// petId = รูปเพิ่มเติมของสัตว์ตัวนั้น (ลบได้) · ไม่มี petId = รูปจุดวางของ (ลบจากหน้าแก้ไขสัตว์)
+var lightboxPhoto = null;
+function openLightbox(url, caption, petId) {
+  lightboxPhoto = petId ? { url: url, petId: String(petId) } : null;
+  $('lightboxDelete').classList.toggle('hidden', !lightboxPhoto);
+  $('lightboxDelete').disabled = false;
   $('lightboxImg').src = url;
   $('lightboxCaption').textContent = caption || '';
   $('lightbox').classList.remove('hidden');
 }
-function closeLightbox() { $('lightbox').classList.add('hidden'); $('lightboxImg').src = ''; }
+function closeLightbox() { $('lightbox').classList.add('hidden'); $('lightboxImg').src = ''; lightboxPhoto = null; }
+
+function deleteLightboxPhoto() {
+  var ph = lightboxPhoto;
+  if (!ph || !confirm('ลบรูปนี้? (ไฟล์จะย้ายไปถังขยะใน Google Drive กู้คืนได้ภายใน 30 วัน)')) return;
+  var btn = $('lightboxDelete');
+  btn.disabled = true;
+  callServer('deleteExtraPhoto', [ph.petId, ph.url], function(res) {
+    closeLightbox();
+    if (res && res.photos) { lsSet('photos_' + ph.petId, res.photos); if (jobsModalShows(ph.petId)) renderPhotos(res.photos); }
+  }, function(msg) { btn.disabled = false; alert('ลบรูปไม่สำเร็จ: ' + msg); });
+}
 
 function carePhotoStrip(p) {
   var ph = (p.careDetail && p.careDetail.photos) || {};
@@ -950,6 +1016,7 @@ function openAddAnimalModal() {
   $('an_id').value = '';
   $('cl_logId').value = '';
   $('animalModalTitle').textContent = '🐾 เพิ่มข้อมูลสัตว์เลี้ยงใหม่';
+  setNoteField(true, '');
   resetCarePhotos({});
   $('addAnimalModal').classList.remove('hidden');
 }
@@ -965,7 +1032,9 @@ function openEditAnimalModal(id) {
   $('an_category').value = p.category || '';
   $('an_owner').value = p.owner || '';
   $('an_location').value = p.location || '';
-  $('an_room').value = p.room || c.addressUnit || '';
+  $('an_room').value = p.room || '';
+  // ส่งโน้ตกลับไปบันทึกเฉพาะเมื่อรู้ค่าเดิมจากเซิร์ฟเวอร์แล้ว (กันโน้ตเดิมถูกลบด้วยค่าว่าง)
+  setNoteField(Object.prototype.hasOwnProperty.call(p, 'sheetNote'), p.sheetNote || '');
   $('cl_logId').value = c.logId || '';
   CARE_FIELDS.forEach(function(k) { var el = $('cl_' + k); if (el) el.value = c[k] || ''; });
   resetCarePhotos(c.photos || {});
@@ -974,6 +1043,13 @@ function openEditAnimalModal(id) {
 }
 
 function closeAddAnimalModal() { $('addAnimalModal').classList.add('hidden'); }
+
+function setNoteField(known, value) {
+  var el = $('an_note');
+  el.value = known ? value : '';
+  el.disabled = !known;
+  el.placeholder = known ? 'เช่น Buzz 1234, lockbox 0000' : 'รอข้อมูลล่าสุด (ถ้ายังขึ้นแบบนี้ ให้อัปเดต Code.gs ใน Apps Script)';
+}
 
 $('addAnimalForm').addEventListener('submit', function(e) {
   e.preventDefault();
@@ -992,6 +1068,7 @@ $('addAnimalForm').addEventListener('submit', function(e) {
     location: $('an_location').value.trim(), room: $('an_room').value.trim(),
     careDetail: careDetail, image: null
   };
+  if (!$('an_note').disabled) payload.note = $('an_note').value.trim();
 
   payload.carePhotoRemove = carePhotoRemove;
   payload.carePhotos = {};
@@ -1020,17 +1097,29 @@ function openJobsModal(petId) {
   $('j_petId').value = petId;
   $('jobModalPetName').textContent = '📅 Jobs & รูปภาพ: ' + (p.name || '');
   $('jobModalPetDetail').textContent = 'เจ้าของ: ' + (p.owner || '-');
-  currentJobsCache = [];
   resetJobForm();
-  $('photoGallery').innerHTML = '<div class="text-xs text-slate-400 py-2">กำลังโหลดรูปภาพ...</div>';
-  $('jobsList').innerHTML = '<div class="flex justify-center py-4"><div class="spinner"></div></div>';
+  var savedPhotos = lsGet('photos_' + petId), savedJobs = lsGet('jobs_' + petId);
+  if (savedPhotos) renderPhotos(savedPhotos);
+  else $('photoGallery').innerHTML = '<div class="text-xs text-slate-400 py-2">กำลังโหลดรูปภาพ...</div>';
+  currentJobsCache = savedJobs || [];
+  if (savedJobs) renderJobs(savedJobs);
+  else $('jobsList').innerHTML = '<div class="flex justify-center py-4"><div class="spinner"></div></div>';
   $('jobsModal').classList.remove('hidden');
 
-  callServer('getPetExtraPhotos', [petId], renderPhotos,
-    function(msg) { $('photoGallery').innerHTML = '<div class="text-xs text-red-500 py-2">โหลดรูปไม่สำเร็จ: ' + esc(msg) + '</div>'; });
-  callServer('getPetJobs', [petId], function(jobs) { currentJobsCache = jobs || []; renderJobs(currentJobsCache); },
-    function(msg) { $('jobsList').innerHTML = '<div class="text-xs text-red-500 py-2">โหลด Jobs ไม่สำเร็จ: ' + esc(msg) + '</div>'; });
+  callServer('getPetExtraPhotos', [petId], function(photos) { lsSet('photos_' + petId, photos || []); if (jobsModalShows(petId)) renderPhotos(photos); },
+    function(msg, offline) {
+      if (offline) showOffline(true);
+      if (jobsModalShows(petId) && !savedPhotos) $('photoGallery').innerHTML = '<div class="text-xs text-red-500 py-2">โหลดรูปไม่สำเร็จ: ' + esc(msg) + '</div>';
+    });
+  callServer('getPetJobs', [petId], function(jobs) { lsSet('jobs_' + petId, jobs || []); if (!jobsModalShows(petId)) return; currentJobsCache = jobs || []; renderJobs(currentJobsCache); },
+    function(msg, offline) {
+      if (offline) showOffline(true);
+      if (jobsModalShows(petId) && !savedJobs) $('jobsList').innerHTML = '<div class="text-xs text-red-500 py-2">โหลด Jobs ไม่สำเร็จ: ' + esc(msg) + '</div>';
+    });
 }
+
+// คำตอบจากเซิร์ฟเวอร์อาจมาช้า: แสดงผลเฉพาะเมื่อหน้าต่าง Jobs ยังเปิดอยู่กับสัตว์ตัวเดิม
+function jobsModalShows(petId) { return !$('jobsModal').classList.contains('hidden') && $('j_petId').value === String(petId); }
 
 function closeJobsModal() { $('jobsModal').classList.add('hidden'); }
 
@@ -1048,10 +1137,11 @@ function uploadExtraPhotoHandler(input) {
   if (!files.length || !petId) return;
   var done = 0, failed = 0;
   var status = function() {
+    if (!jobsModalShows(petId)) return;
     $('photoGallery').innerHTML = '<div class="text-xs text-indigo-600 py-2 font-bold animate-pulse">กำลังอัปโหลดรูป ' + (done + failed + 1) + '/' + files.length + '...</div>';
   };
   var finish = function() {
-    callServer('getPetExtraPhotos', [petId], renderPhotos);
+    callServer('getPetExtraPhotos', [petId], function(photos) { lsSet('photos_' + petId, photos || []); if (jobsModalShows(petId)) renderPhotos(photos); });
     if (failed) alert('อัปโหลดไม่สำเร็จ ' + failed + ' รูป ลองใหม่อีกครั้ง');
   };
   var next = function() {
@@ -1063,7 +1153,7 @@ function uploadExtraPhotoHandler(input) {
       var attempt = function(n) {
         callServer('uploadExtraPhoto', [payload], function(res) {
           done++;
-          if (res && res.photos && done + failed >= files.length) { renderPhotos(res.photos); if (failed) alert('อัปโหลดไม่สำเร็จ ' + failed + ' รูป'); return; }
+          if (res && res.photos && done + failed >= files.length) { lsSet('photos_' + petId, res.photos); if (jobsModalShows(petId)) renderPhotos(res.photos); if (failed) alert('อัปโหลดไม่สำเร็จ ' + failed + ' รูป'); return; }
           next();
         }, function(msg) {
           if (n < 1) return setTimeout(function() { attempt(n + 1); }, 1500);
@@ -1077,11 +1167,26 @@ function uploadExtraPhotoHandler(input) {
   next();
 }
 
+var sessionsTouched = false;
+function daysInclusive(a, b) {
+  if (!a) return 1;
+  var d = (Date.parse(b || a) - Date.parse(a)) / 86400000;
+  return isNaN(d) ? 1 : Math.max(1, Math.round(d) + 1);
+}
+function syncSessions() { if (!sessionsTouched) $('j_sessions').value = daysInclusive($('j_startDate').value, $('j_endDate').value); }
+['input', 'change'].forEach(function(ev) {
+  $('j_startDate').addEventListener(ev, syncSessions);
+  $('j_endDate').addEventListener(ev, syncSessions);
+});
+$('j_sessions').addEventListener('input', function() { sessionsTouched = true; });
+
 function resetJobForm() {
   $('addJobForm').reset();
   $('j_jobId').value = '';
   $('j_startDate').value = todayStr();
   $('j_endDate').value = todayStr();
+  sessionsTouched = false;
+  syncSessions();
   $('jobFormTitle').textContent = '➕ เพิ่ม Job งานรับดูแลใหม่';
   $('cancelEditJobBtn').classList.add('hidden');
   $('j_submitBtn').textContent = '+ บันทึก Job ใหม่';
@@ -1103,6 +1208,9 @@ function editJob(jobId) {
   $('j_cost').value = job.cost || 0;
   $('j_startDate').value = job.startDate || todayStr();
   $('j_endDate').value = job.endDate || job.startDate || todayStr();
+  var autoDays = daysInclusive($('j_startDate').value, $('j_endDate').value);
+  $('j_sessions').value = job.sessions || autoDays;
+  sessionsTouched = !!job.sessions && job.sessions !== autoDays;
   $('j_note').value = job.note || '';
   $('jobFormTitle').textContent = '✏️ แก้ไข Job (ID: ' + job.jobId + ')';
   $('cancelEditJobBtn').classList.remove('hidden');
@@ -1116,9 +1224,9 @@ function renderPhotos(photos) {
     $('photoGallery').innerHTML = '<div class="text-xs text-slate-400 py-2">ยังไม่มีรูปภาพเพิ่มเติม กดปุ่ม "เพิ่มรูปใหม่" ด้านบนได้เลย</div>';
     return;
   }
-  var html = '';
+  var html = '', petId = jsq($('j_petId').value);
   photos.forEach(function(url) {
-    html += '<a href="javascript:void(0)" onclick="openLightbox(\'' + jsq(url) + '\', \'\')" class="w-[48%] shrink-0 snap-start"><img src="' + esc(thumbUrl(url, 600)) + '" loading="lazy" class="w-full h-28 rounded-xl object-cover border border-slate-200 shadow-sm" alt="Pet Photo" referrerpolicy="no-referrer" onerror="this.parentNode.style.display=\'none\';"></a>';
+    html += '<a href="javascript:void(0)" onclick="openLightbox(\'' + jsq(url) + '\', \'\', \'' + petId + '\')" class="w-[48%] shrink-0 snap-start"><img src="' + esc(thumbUrl(url, 600)) + '" loading="lazy" class="w-full h-28 rounded-xl object-cover border border-slate-200 shadow-sm" alt="Pet Photo" referrerpolicy="no-referrer" onerror="this.parentNode.style.display=\'none\';"></a>';
   });
   $('photoGallery').innerHTML = html;
 }
@@ -1136,17 +1244,34 @@ function renderJobs(jobs) {
     if (j.pickupPrice) details.push('Pickup: ' + money(j.pickupPrice));
     if (j.cost) details.push('Cost: <span class="text-red-600">' + money(-Math.abs(j.cost)) + '</span>');
     html += '<div class="bg-white p-2.5 rounded-xl border border-slate-200 text-xs space-y-1 relative">' +
-        '<div class="flex justify-between items-center font-semibold text-slate-800 pr-14">' +
+        '<div class="flex justify-between items-center font-semibold text-slate-800 pr-24">' +
           '<span>' + esc(j.type) + '</span>' +
           '<span class="text-emerald-600 font-bold text-sm">' + money(j.netTotal) + '</span>' +
         '</div>' +
-        '<button onclick="editJob(\'' + jsq(j.jobId) + '\')" class="absolute top-2.5 right-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold px-2 py-0.5 rounded">✏️ แก้ไข</button>' +
+        '<div class="absolute top-2.5 right-2 flex gap-1">' +
+          '<button onclick="editJob(\'' + jsq(j.jobId) + '\')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold px-2 py-0.5 rounded">✏️ แก้ไข</button>' +
+          '<button onclick="deleteJobHandler(\'' + jsq(j.jobId) + '\')" title="ลบ Job" class="bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-semibold px-1.5 py-0.5 rounded">🗑️</button>' +
+        '</div>' +
         '<div class="text-slate-500">🗓️ ' + esc(j.startDate || '-') + ' ถึง ' + esc(j.endDate || '-') + (j.source ? ' · ' + esc(j.source) : '') + '</div>' +
         (details.length ? '<div class="text-[11px] text-slate-600 bg-slate-50 px-2 py-1 rounded border border-slate-100 flex flex-wrap gap-x-3 gap-y-0.5">' + details.join(' | ') + '</div>' : '') +
         (j.note ? '<div class="text-[11px] text-slate-500">📝 ' + esc(j.note) + '</div>' : '') +
       '</div>';
   });
   $('jobsList').innerHTML = html;
+}
+
+function deleteJobHandler(jobId) {
+  var petId = $('j_petId').value;
+  var job = currentJobsCache.find(function(j) { return String(j.jobId) === String(jobId); }) || {};
+  if (!confirm('ลบ Job นี้? ' + [job.type, job.startDate, job.netTotal != null ? money(job.netTotal) : ''].filter(Boolean).join(' · ') + '\n(ย้อนกลับไม่ได้)')) return;
+  callServer('deleteJob', [jobId, petId], function(res) {
+    if (res && res.jobs) lsSet('jobs_' + petId, res.jobs);
+    if (jobsModalShows(petId)) {
+      if ($('j_jobId').value === String(jobId)) resetJobForm();
+      if (res && res.jobs) { currentJobsCache = res.jobs; renderJobs(res.jobs); }
+    }
+    if (res && res.pets) setPets(res.pets);
+  }, function(msg) { alert('ลบ Job ไม่สำเร็จ: ' + msg); });
 }
 
 $('addJobForm').addEventListener('submit', function(e) {
@@ -1159,11 +1284,14 @@ $('addJobForm').addEventListener('submit', function(e) {
   var payload = {
     jobId: $('j_jobId').value, petId: $('j_petId').value, serviceType: $('j_type').value,
     price: $('j_price').value, tip: $('j_tip').value, pickupPrice: $('j_pickupPrice').value, cost: $('j_cost').value,
-    startDate: startDate, endDate: endDate, note: $('j_note').value.trim()
+    startDate: startDate, endDate: endDate, sessions: $('j_sessions').value, note: $('j_note').value.trim()
   };
   callServer('saveJob', [payload], function(res) {
-    resetJobForm();
-    if (res && res.jobs) { currentJobsCache = res.jobs; renderJobs(res.jobs); }
+    if (res && res.jobs) lsSet('jobs_' + payload.petId, res.jobs);
+    if (jobsModalShows(payload.petId)) {
+      resetJobForm();
+      if (res && res.jobs) { currentJobsCache = res.jobs; renderJobs(res.jobs); }
+    }
     if (res && res.pets) { setPets(res.pets); }
   }, function(msg) {
     setBusy(btn, false, isEdit ? '💾 บันทึกการแก้ไข Job' : '+ บันทึก Job ใหม่');
@@ -1178,7 +1306,7 @@ function loadProducts() {
   if (productsData.length) renderProducts();
   else $('productList').innerHTML = '<div class="flex justify-center py-10"><div class="spinner"></div></div>';
   fetchData('getProducts', 'products', setProducts,
-    function(msg) { if (!productsData.length) $('productList').innerHTML = errorBox(msg); else alert('อัปเดตข้อมูลไม่สำเร็จ: ' + msg); });
+    function(msg, offline) { if (!productsData.length) $('productList').innerHTML = errorBox(msg); else if (!offline) alert('อัปเดตข้อมูลไม่สำเร็จ: ' + msg); });
 }
 
 function setFilter(f) {
@@ -1215,7 +1343,7 @@ function renderProducts() {
     if (p.postDate) dates.push('ลงขาย ' + esc(p.postDate));
 
     html += '<div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 flex gap-3 fade-in">' +
-      renderImage(p.image) +
+      renderImage(p.image, '📦') +
       '<div class="min-w-0 flex-1">' +
         '<div class="flex items-start justify-between gap-2"><div class="font-semibold text-sm">' + esc(p.name) + '</div>' +
           '<span class="text-[10px] shrink-0 px-2 py-0.5 rounded-full font-semibold ' + (p.sold ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700') + '">' + (p.sold ? 'ขายแล้ว' : 'ยังไม่ขาย') + '</span></div>' +
@@ -1336,6 +1464,7 @@ $('soldForm').addEventListener('submit', function(e) {
 });
 
 // === Dashboard & All Graphs ===
+var dashSummary = null;
 function loadDashboard() {
   var cached = lsGet('summary');
   if (cached) renderSummary(cached);
@@ -1344,44 +1473,90 @@ function loadDashboard() {
 
 function renderSummary(summary) {
   if (!summary) return;
-  (function() {
-    if ($('kpiNetProfit')) $('kpiNetProfit').textContent = money(summary.netProfit);
-    if ($('kpiPetProfit')) $('kpiPetProfit').textContent = money(summary.totalPetProfit);
-    if ($('kpiProductProfit')) $('kpiProductProfit').textContent = money(summary.totalProductProfit);
-    if ($('kpiSoldCount')) $('kpiSoldCount').textContent = summary.soldCount + ' รายการ';
-    renderMonthKpis(summary.monthlyData);
-    renderAllDashboardCharts(summary.monthlyData);
-  })();
+  dashSummary = summary;
+  fillYearOptions(summary.monthlyData || {});
+  renderDashboard();
+}
+
+// ปีที่มีข้อมูล (ใหม่ → เก่า) · เริ่มที่ปีนี้ ถ้าปีนี้ยังไม่มีข้อมูลให้ดูทุกปี · โหลดใหม่ไม่เปลี่ยนปีที่เลือกไว้
+function fillYearOptions(monthlyData) {
+  var sel = $('dashYear');
+  var years = {};
+  Object.keys(monthlyData).forEach(function(k) { if (/^\d{4}-\d{2}$/.test(k)) years[k.substr(0, 4)] = true; });
+  var picked = sel.dataset.filled ? sel.value : '';
+  sel.innerHTML = '<option value="all">ทุกปี</option>' + Object.keys(years).sort().reverse().map(function(y) {
+    return '<option value="' + y + '">' + y + '</option>';
+  }).join('');
+  var thisYear = String(new Date().getFullYear());
+  sel.value = picked && (picked === 'all' || years[picked]) ? picked : (years[thisYear] ? thisYear : 'all');
+  sel.dataset.filled = '1';
 }
 
 // กำไรเดือนนี้ + เฉลี่ยต่อเดือน ตั้งแต่ มี.ค. 2026 ถึงเดือนปัจจุบัน (นับเดือนนี้ด้วย, ไม่นับเดือนในอนาคต)
 var AVG_START_MONTH = '2026-03';
 var TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 function thMonth(key) { var p = key.split('-'); return TH_MONTHS[parseInt(p[1], 10) - 1] + ' ' + p[0]; }
-function monthProfit(md) { return md ? (md.PetProfit || 0) + (md.ProductProfit || 0) : 0; }
-function renderMonthKpis(monthlyData) {
-  monthlyData = monthlyData || {};
-  var now = new Date();
-  var curKey = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-  var cur = monthlyData[curKey];
-  if ($('kpiThisMonth')) $('kpiThisMonth').textContent = money(monthProfit(cur));
-  if ($('kpiThisMonthNote')) $('kpiThisMonthNote').textContent = thMonth(curKey) + ' · Pet ' + money(cur ? cur.PetProfit : 0).replace(' CAD', '') + ' · ขายของ ' + money(cur ? cur.ProductProfit : 0).replace(' CAD', '');
-  var y = parseInt(AVG_START_MONTH.substr(0, 4), 10), m = parseInt(AVG_START_MONTH.substr(5, 2), 10);
+function monthKeyOf(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+function shortMoney(n) { return money(n).replace(' CAD', ''); }
+
+// แยกยอดเดือนเป็น ได้แล้ว (วันนี้และก่อนหน้า) กับ จองล่วงหน้า (งานที่ยังไม่ถึงวัน)
+// Code.gs รุ่นเก่ายังไม่ส่ง PetBooked: นับเดือนหลังเดือนนี้เป็นจองล่วงหน้าทั้งเดือน
+function splitMonth(key, md, curKey) {
+  md = md || {};
+  var pet = md.PetProfit || 0, product = md.ProductProfit || 0;
+  var booked = md.PetBooked != null ? md.PetBooked : (key > curKey ? pet : 0);
+  return { petEarned: pet - booked, booked: booked, product: product, earned: pet - booked + product, sold: md.SoldCount };
+}
+
+function renderDashboard() {
+  var summary = dashSummary;
+  if (!summary) return;
+  var md = summary.monthlyData || {};
+  var year = $('dashYear').value || 'all';
+  var curKey = monthKeyOf(new Date());
+  var months = Object.keys(md).filter(function(k) { return year === 'all' || k.indexOf(year + '-') === 0; }).sort();
+  var t = { petEarned: 0, booked: 0, product: 0, sold: 0, soldKnown: true };
+  months.forEach(function(k) {
+    var m = splitMonth(k, md[k], curKey);
+    t.petEarned += m.petEarned; t.booked += m.booked; t.product += m.product;
+    if (m.sold == null) t.soldKnown = false; else t.sold += m.sold;
+  });
+  if (!t.soldKnown && year === 'all') { t.sold = summary.soldCount || 0; t.soldKnown = true; }
+  var earned = t.petEarned + t.product;
+  $('kpiEarned').textContent = money(earned);
+  $('kpiEarnedNote').textContent = (year === 'all' ? 'ทุกปี' : 'ปี ' + year) + ' · ถึง ' + (summary.asOf || todayStr());
+  $('kpiBooked').textContent = money(t.booked);
+  $('kpiBookedNote').textContent = t.booked ? 'งานที่ยังไม่ถึงวัน · ได้ครบจะรวม ' + shortMoney(earned + t.booked) : 'ยังไม่มีงานที่ยังไม่ถึงวัน';
+  $('kpiPetProfit').textContent = money(t.petEarned);
+  $('kpiProductProfit').textContent = money(t.product);
+  $('kpiSoldCount').textContent = t.soldKnown ? 'ขายแล้ว ' + t.sold + ' รายการ' : '';
+  renderMonthKpis(md, year, curKey);
+  renderAllDashboardCharts(md, months, curKey);
+}
+
+function renderMonthKpis(monthlyData, year, curKey) {
+  var cur = splitMonth(curKey, monthlyData[curKey], curKey);
+  $('kpiThisMonth').textContent = money(cur.earned);
+  $('kpiThisMonthNote').textContent = thMonth(curKey) + ' · Pet ' + shortMoney(cur.petEarned) + ' · ขายของ ' + shortMoney(cur.product) +
+    (cur.booked ? ' · จองต่อ ' + shortMoney(cur.booked) : '');
+  var from = AVG_START_MONTH, to = curKey;
+  if (year !== 'all') { if (year + '-01' > from) from = year + '-01'; if (year + '-12' < to) to = year + '-12'; }
+  var y = parseInt(from.substr(0, 4), 10), m = parseInt(from.substr(5, 2), 10);
   var total = 0, count = 0, guard = 0;
   while (guard++ < 600) {
     var key = y + '-' + String(m).padStart(2, '0');
-    if (key > curKey) break;
-    total += monthProfit(monthlyData[key]);
+    if (key > to) break;
+    total += splitMonth(key, monthlyData[key], curKey).earned;
     count++;
     m++; if (m > 12) { m = 1; y++; }
   }
-  if ($('kpiMonthlyAvg')) $('kpiMonthlyAvg').textContent = money(count ? total / count : 0);
-  if ($('kpiMonthlyAvgNote')) $('kpiMonthlyAvgNote').textContent = count ? thMonth(AVG_START_MONTH) + ' – ' + thMonth(curKey) + ' · ' + count + ' เดือน' : '';
+  $('kpiMonthlyAvg').textContent = count ? money(total / count) : '–';
+  $('kpiMonthlyAvgNote').textContent = count ? thMonth(from) + ' – ' + thMonth(to) + ' · ' + count + ' เดือน' : 'นับเฉลี่ยตั้งแต่ ' + thMonth(AVG_START_MONTH) + ' ถึงเดือนนี้';
 }
 
 function createChart(canvasId, type, labels, datasets, isStacked) {
   var el = $(canvasId);
-  if (!el) return;
+  if (!el || !window.Chart) return;
   if (chartInstances[canvasId]) chartInstances[canvasId].destroy();
   chartInstances[canvasId] = new Chart(el.getContext('2d'), {
     type: type,
@@ -1394,13 +1569,10 @@ function createChart(canvasId, type, labels, datasets, isStacked) {
   });
 }
 
-function renderAllDashboardCharts(monthlyData) {
-  var months = Object.keys(monthlyData || {}).sort();
-  var dropin = months.map(function(m) { return monthlyData[m].Dropin || 0; });
-  var boarding = months.map(function(m) { return monthlyData[m].Boarding || 0; });
-  var walking = months.map(function(m) { return monthlyData[m].Walking || 0; });
-  var selling = months.map(function(m) { return monthlyData[m].Selling || 0; });
-  var petAll = months.map(function(m) { return monthlyData[m].PetSitterAll || 0; });
+function renderAllDashboardCharts(monthlyData, months, curKey) {
+  var col = function(field) { return months.map(function(m) { return monthlyData[m][field] || 0; }); };
+  var dropin = col('Dropin'), boarding = col('Boarding'), walking = col('Walking'), selling = col('Selling');
+  var split = months.map(function(m) { return splitMonth(m, monthlyData[m], curKey); });
 
   createChart('chartOverall', 'bar', months, [
     { label: 'Drop in', data: dropin, backgroundColor: '#6366f1' },
@@ -1409,7 +1581,10 @@ function renderAllDashboardCharts(monthlyData) {
     { label: 'Selling', data: selling, backgroundColor: '#10b981' }
   ], true);
 
-  createChart('chartPetSitter', 'bar', months, [{ label: 'Pet Sitter รวม (CAD)', data: petAll, backgroundColor: '#4f46e5' }]);
+  createChart('chartPetSitter', 'bar', months, [
+    { label: 'ได้แล้ว (CAD)', data: split.map(function(x) { return x.petEarned; }), backgroundColor: '#4f46e5' },
+    { label: 'จองล่วงหน้า (CAD)', data: split.map(function(x) { return x.booked; }), backgroundColor: '#c4b5fd' }
+  ], true);
   createChart('chartDropin', 'bar', months, [{ label: 'Drop in (CAD)', data: dropin, backgroundColor: '#6366f1' }]);
   createChart('chartBoarding', 'bar', months, [{ label: 'Boarding (CAD)', data: boarding, backgroundColor: '#8b5cf6' }]);
   createChart('chartWalking', 'bar', months, [{ label: 'Walking (CAD)', data: walking, backgroundColor: '#06b6d4' }]);
@@ -1586,7 +1761,7 @@ function renderPokerDashboard() {
 
 function renderPokerChart(canvasId, labels, data) {
   var el = $(canvasId);
-  if (!el) return;
+  if (!el || !window.Chart) return;
   if (chartInstances[canvasId]) chartInstances[canvasId].destroy();
   chartInstances[canvasId] = new Chart(el.getContext('2d'), {
     type: 'bar',
@@ -1598,7 +1773,7 @@ function renderPokerChart(canvasId, labels, data) {
 function renderPokerRawTable() {
   var rows = (pokerData.results || []).map(function(r, i) { return { k: 'p', r: r, i: i }; })
     .concat((pokerData.rake || []).map(function(r, i) { return { k: 'h', r: r, i: i }; }));
-  rows.sort(function(a, b) { return (b.r.date || '').localeCompare(a.r.date || '') || String(b.r.sessionId).localeCompare(String(a.r.sessionId)) || (a.k === 'h' ? 1 : -1); });
+  rows.sort(function(a, b) { return (b.r.date || '').localeCompare(a.r.date || '') || String(b.r.sessionId).localeCompare(String(a.r.sessionId), undefined, { numeric: true }) || (a.k === 'h' ? 1 : -1); });
   var html = '';
   rows.forEach(function(x) {
     var r = x.r;
@@ -1627,7 +1802,17 @@ if (searchBoxEl) searchBoxEl.addEventListener('input', renderProducts);
 
 window.addEventListener('DOMContentLoaded', function() {
   if (!IN_APPS_SCRIPT) $('keyBtn').classList.remove('hidden');
+  if (navigator.onLine === false) showOffline(true);
   loadPetData();
+});
+
+// เก็บหน้าแอป สไตล์ และสคริปต์ไว้ในเครื่อง (sw.js) → เปิดครั้งต่อไปเร็วขึ้น และเปิดได้แม้ไม่มีเน็ต
+window.addEventListener('load', function() {
+  if (IN_APPS_SCRIPT || !('serviceWorker' in navigator) || !window.isSecureContext) return;
+  navigator.serviceWorker.register('sw.js').then(function() { return navigator.serviceWorker.ready; }).then(function(reg) {
+    var urls = [location.href].concat(performance.getEntriesByType('resource').map(function(r) { return r.name; }));
+    if (reg.active) reg.active.postMessage({ type: 'cache', urls: urls });
+  }).catch(function() {});
 });
 </script>
 </body>
