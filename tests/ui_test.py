@@ -66,6 +66,29 @@ JOBS = {
     'pb': [{'jobId': 'jb1', 'petId': 'pb', 'type': 'Dropin Visit', 'sessions': 3, 'startDate': '2026-11-01', 'endDate': '2026-11-03',
             'price': 50, 'tip': 0, 'pickupPrice': 0, 'cost': 0, 'source': '', 'note': 'JOB-OF-B', 'netTotal': 50}],
 }
+
+def day(n):
+    return (datetime.date.today() + datetime.timedelta(days=n)).isoformat()
+
+
+# Kumo (owner Cid) stays in BR1 from today 14:00 to day+2 11:00; Mochi has a stay with no room yet
+JOBS['pc'] = [{'jobId': 'jk1', 'petId': 'pc', 'type': 'Boarding', 'sessions': 3, 'startDate': day(0), 'endDate': day(2),
+               'price': 90, 'tip': 0, 'pickupPrice': 0, 'cost': 0, 'source': '', 'note': 'ROOM-STAY', 'netTotal': 90,
+               'room': 'BR1', 'checkInTime': '14:00', 'checkOutTime': '11:00'}]
+JOBS['pa'] = JOBS['pa'] + [{'jobId': 'ja2', 'petId': 'pa', 'type': 'Boarding', 'sessions': 3, 'startDate': day(-1), 'endDate': day(1),
+                            'price': 60, 'tip': 0, 'pickupPrice': 0, 'cost': 0, 'source': '', 'note': 'NO-ROOM-YET', 'netTotal': 60,
+                            'room': '', 'checkInTime': '', 'checkOutTime': ''}]
+ROOMS = {
+    'rooms': [{'name': 'BR1', 'open': True, 'note': ''}, {'name': 'BR2', 'open': True, 'note': ''}, {'name': 'LV', 'open': False, 'note': ''}],
+    'closures': [{'closureId': 'cl1', 'room': 'BR2', 'startDate': day(3), 'startTime': '09:00', 'endDate': day(4), 'endTime': '18:00', 'reason': 'AC-REPAIR'}],
+    'bookings': [
+        {'jobId': 'jk1', 'petId': 'pc', 'petName': 'Kumo', 'owner': 'Cid', 'room': 'BR1',
+         'startDate': day(0), 'startTime': '14:00', 'endDate': day(2), 'endTime': '11:00'},
+        {'jobId': 'ja2', 'petId': 'pa', 'petName': 'Mochi', 'owner': 'Ann', 'room': '',
+         'startDate': day(-1), 'startTime': '', 'endDate': day(1), 'endTime': ''},
+        {'jobId': 'ja1', 'petId': 'pa', 'petName': 'Mochi', 'owner': 'Ann', 'room': '',   # ended yesterday, still on screen
+         'startDate': day(-2), 'startTime': '', 'endDate': day(-1), 'endTime': ''},
+    ]}
 PRODUCTS = [{'id': 'p1', 'name': 'Lamp', 'image': '', 'startDate': '2026-12-01', 'cost': 0, 'postDate': '', 'postPrice': 5,
              'saleDate': '', 'salePrice': 0, 'note': '', 'sold': False}]
 MONTHS = {
@@ -103,7 +126,22 @@ FAKE_API = """
       case 'getProducts': data = f.products; break;
       case 'getRevenueSummary': data = f.summary; break;
       case 'getPokerData': data = f.poker; break;
-      case 'saveJob': data = { ok: true, jobs: f.jobs[a0.petId] || [], pets: f.pets }; break;
+      case 'saveJob': data = { ok: true, jobs: f.jobs[a0.petId] || [], pets: f.pets, roomData: f.rooms }; break;
+      case 'getRooms': data = f.rooms; break;
+      case 'saveRoom':
+        if (a0.isNew) f.rooms.rooms.push({ name: a0.name, open: a0.open !== false, note: '' });
+        else f.rooms.rooms.forEach(function (r) { if (r.name === a0.name && a0.open !== undefined) r.open = a0.open; });
+        data = { ok: true, roomData: f.rooms }; break;
+      case 'deleteRoom':
+        f.rooms.rooms = f.rooms.rooms.filter(function (r) { return r.name !== a0; });
+        data = { ok: true, roomData: f.rooms }; break;
+      case 'saveRoomClosure':
+        var c = Object.assign({}, a0, { closureId: a0.closureId || 'cl-new' });
+        f.rooms.closures = f.rooms.closures.filter(function (x) { return x.closureId !== c.closureId; }).concat([c]);
+        data = { ok: true, roomData: f.rooms }; break;
+      case 'deleteRoomClosure':
+        f.rooms.closures = f.rooms.closures.filter(function (x) { return x.closureId !== a0; });
+        data = { ok: true, roomData: f.rooms }; break;
       case 'updateAnimal': case 'addAnimal': data = { ok: true, pets: f.pets }; break;
       case 'deleteJob':
         f.jobs[req.args[1]] = (f.jobs[req.args[1]] || []).filter(function (j) { return j.jobId !== a0; });
@@ -125,7 +163,7 @@ FAKE_API = """
 
 def fake(delays=None, summary=None, pets=None):
     return {'pets': pets or PETS, 'jobs': JOBS, 'photos': {'pa': ['https://lh3.googleusercontent.com/d/PHOTOA0000000000000000001']},
-            'products': PRODUCTS, 'poker': POKER, 'summary': summary or SUMMARY, 'delays': delays or {}}
+            'products': PRODUCTS, 'poker': POKER, 'summary': summary or SUMMARY, 'rooms': ROOMS, 'delays': delays or {}}
 
 
 def open_page(browser, delays=None, dialog='accept', summary=None, pets=None, image_cors=True):
@@ -562,6 +600,170 @@ def jobs_seen_once_still_show_offline(browser):
     card(page, 'Tofu').locator('text=ดู Jobs').click()
     page.wait_for_timeout(500)
     assert 'JOB-OF-B' in page.inner_text('#jobsList'), page.inner_text('#jobsList')
+
+# ---------- room booking (BR1 / BR2 / LV) ----------
+def open_rooms(browser):
+    page = open_page(browser)
+    page.click('#pview-rooms')
+    page.wait_for_selector('#roomGrid [data-room="BR1"]')
+    return page
+
+
+def open_jobs(page, name):
+    card(page, name).locator('text=ดู Jobs').click()
+    page.wait_for_selector('#j_room option[value="BR1"]', state='attached')
+
+
+@test
+def the_room_page_shows_each_room_and_who_is_in_it(browser):
+    page = open_rooms(browser)
+    assert page.is_hidden('#petList')
+    assert 'Kumo' in page.inner_text('#roomGrid [data-room="BR1"] [data-job="jk1"]')
+    assert page.locator('#roomGrid [data-room="BR2"] [data-closure="cl1"]').count() == 1
+    assert 'ปิด' in page.inner_text('#roomGrid [data-room="LV"] .room-name')
+
+
+@test
+def a_current_stay_without_a_room_gets_its_own_row(browser):
+    page = open_rooms(browser)
+    row = page.locator('#roomGrid [data-room=""]')
+    assert row.locator('[data-job="ja2"]').count() == 1
+    assert row.locator('[data-job="ja1"]').count() == 0, 'a past stay without a room should not be listed'
+
+
+@test
+def tapping_a_stay_opens_that_job_for_editing(browser):
+    page = open_rooms(browser)
+    page.click('#roomGrid [data-job="jk1"]')
+    page.wait_for_function("document.getElementById('j_jobId').value === 'jk1'")
+    assert page.is_visible('#jobsModal')
+    assert page.input_value('#j_room') == 'BR1'
+    assert page.input_value('#j_checkIn') == '14:00'
+    assert page.input_value('#j_checkOut') == '11:00'
+
+
+@test
+def room_and_times_show_only_for_boarding(browser):
+    page = open_page(browser)
+    open_jobs(page, 'Tofu')
+    page.select_option('#j_type', 'Dropin Visit')
+    assert page.is_hidden('#j_roomFields')
+    page.select_option('#j_type', 'Boarding')
+    assert page.is_visible('#j_roomFields')
+
+
+@test
+def a_closed_room_cannot_be_picked_for_a_stay(browser):
+    page = open_page(browser)
+    open_jobs(page, 'Tofu')
+    assert page.eval_on_selector('#j_room option[value="LV"]', 'o => o.disabled')
+
+
+@test
+def saving_a_boarding_job_sends_its_room_and_times(browser):
+    page = open_page(browser)
+    open_jobs(page, 'Tofu')
+    page.select_option('#j_type', 'Boarding')
+    page.select_option('#j_room', 'BR2')
+    page.fill('#j_startDate', day(10))
+    page.fill('#j_endDate', day(12))
+    page.fill('#j_checkIn', '15:00')
+    page.fill('#j_checkOut', '10:00')
+    page.click('#j_submitBtn')
+    page.wait_for_timeout(300)
+    sent = last_call(page, 'saveJob')[0]
+    assert [sent['room'], sent['checkInTime'], sent['checkOutTime']] == ['BR2', '15:00', '10:00'], sent
+
+
+@test
+def the_form_warns_when_another_household_has_the_room(browser):
+    page = open_page(browser)
+    open_jobs(page, 'Tofu')
+    page.select_option('#j_type', 'Boarding')
+    page.fill('#j_startDate', day(1))
+    page.fill('#j_endDate', day(2))   # overlaps Kumo in BR1; BR2 is closed only from day+3
+    page.select_option('#j_room', 'BR1')
+    hint = page.inner_text('#j_roomHint')
+    assert 'ไม่ว่าง' in hint and 'Kumo' in hint, hint
+    page.select_option('#j_room', 'BR2')
+    assert 'ว่าง' in page.inner_text('#j_roomHint') and 'ไม่ว่าง' not in page.inner_text('#j_roomHint')
+
+
+@test
+def the_job_list_shows_room_and_times(browser):
+    page = open_page(browser)
+    card(page, 'Kumo').locator('text=ดู Jobs').click()
+    page.wait_for_selector('#jobsList >> text=ROOM-STAY')
+    text = page.inner_text('#jobsList')
+    assert 'BR1' in text and '14:00' in text and '11:00' in text, text
+
+
+@test
+def book_room_picks_a_pet_then_opens_its_boarding_form(browser):
+    page = open_rooms(browser)
+    page.click('#bookRoomBtn')
+    page.fill('#bookRoomSearch', 'tof')
+    page.click('#bookRoomList button:has-text("Tofu")')
+    page.wait_for_function("document.getElementById('j_petId').value === 'pb'")
+    assert page.input_value('#j_type') == 'Boarding'
+    assert page.is_visible('#j_roomFields')
+
+
+@test
+def tapping_an_empty_day_books_that_room_on_that_day(browser):
+    page = open_rooms(browser)
+    page.click('#roomGrid [data-room="BR2"] [data-day="%s"]' % day(7))
+    page.click('#bookRoomList button:has-text("Tofu")')
+    page.wait_for_function("document.getElementById('j_petId').value === 'pb'")
+    assert page.input_value('#j_room') == 'BR2'
+    assert page.input_value('#j_startDate') == day(7)
+
+
+@test
+def rooms_can_be_added_switched_and_deleted(browser):
+    page = open_rooms(browser)
+    page.click('#manageRoomsBtn')
+    page.fill('#newRoomName', 'BR3')
+    page.click('#addRoomBtn')
+    page.wait_for_timeout(300)
+    assert last_call(page, 'saveRoom') == [{'name': 'BR3', 'isNew': True}]
+    assert page.locator('#roomGrid [data-room="BR3"]').count() == 1
+    page.click('#manageRoomList [data-room="LV"] [data-action="toggle"]')
+    page.wait_for_timeout(300)
+    assert last_call(page, 'saveRoom') == [{'name': 'LV', 'open': True}]
+    page.click('#manageRoomList [data-room="BR2"] [data-action="delete"]')
+    page.wait_for_timeout(300)
+    assert last_call(page, 'deleteRoom') == ['BR2']
+    assert page.locator('#roomGrid [data-room="BR2"]').count() == 0
+
+
+@test
+def a_room_can_be_closed_for_a_date_and_time_range(browser):
+    page = open_rooms(browser)
+    page.click('#manageRoomsBtn')
+    page.select_option('#rc_room', 'BR1')
+    page.fill('#rc_startDate', day(5))
+    page.fill('#rc_startTime', '08:00')
+    page.fill('#rc_endDate', day(6))
+    page.fill('#rc_endTime', '20:00')
+    page.fill('#rc_reason', 'GUESTS')
+    page.click('#rc_saveBtn')
+    page.wait_for_timeout(300)
+    sent = last_call(page, 'saveRoomClosure')[0]
+    assert [sent['room'], sent['startDate'], sent['startTime'], sent['endDate'], sent['endTime'], sent['reason']] == \
+        ['BR1', day(5), '08:00', day(6), '20:00', 'GUESTS'], sent
+    assert 'GUESTS' in page.inner_text('#closureList')
+    assert page.locator('#roomGrid [data-room="BR1"] [data-closure="cl-new"]').count() == 1
+
+
+@test
+def a_closure_can_be_removed(browser):
+    page = open_rooms(browser)
+    page.click('#manageRoomsBtn')
+    page.click('#closureList [data-closure="cl1"] [data-action="delete"]')
+    page.wait_for_timeout(300)
+    assert last_call(page, 'deleteRoomClosure') == ['cl1']
+    assert page.locator('#roomGrid [data-closure="cl1"]').count() == 0
 
 
 def main():

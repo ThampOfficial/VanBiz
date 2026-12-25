@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <!-- สไตล์ของแอปเอง (เปิดเร็วกว่าโหลด Tailwind จาก CDN และใช้ได้ตอนออฟไลน์) — เพิ่ม class ใหม่แล้วต้องรัน: npm run build:css -->
-  <link rel="stylesheet" href="tailwind.css?v=a7e2b540fe">
+  <link rel="stylesheet" href="tailwind.css?v=83b520a8f1">
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,6 +26,8 @@
     @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
     .spinner { border: 3px solid #e5e7eb; border-top-color: #4f46e5; border-radius: 9999px; width: 32px; height: 32px; animation: spin .8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
+    .room-closed { background-image: repeating-linear-gradient(135deg, rgba(148,163,184,.2) 0 6px, transparent 6px 12px); }
+    .room-closure { background-image: repeating-linear-gradient(135deg, #cbd5e1 0 6px, #e2e8f0 6px 12px); border: 1px solid #94a3b8; }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-800 pb-20">
@@ -65,6 +67,12 @@
         </button>
       </div>
 
+      <div class="inline-flex w-full rounded-full bg-slate-200/70 p-1 text-sm">
+        <button id="pview-list" onclick="setPetView('list')" class="flex-1 py-1.5 rounded-full font-semibold bg-white shadow text-indigo-700">🐾 รายชื่อสัตว์</button>
+        <button id="pview-rooms" onclick="setPetView('rooms')" class="flex-1 py-1.5 rounded-full font-semibold text-slate-600">🏠 ตารางห้อง</button>
+      </div>
+
+      <div id="petListView" class="space-y-3">
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 space-y-2">
         <input type="search" id="petSearchBox" placeholder="🔍 ค้นหาชื่อสัตว์เลี้ยง, เจ้าของ, ที่อยู่" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400">
         <div class="inline-flex w-full rounded-full bg-slate-100 p-1 text-xs sm:text-sm">
@@ -78,6 +86,26 @@
       <div id="petCount" class="text-xs text-slate-500 text-right"></div>
       <div id="petList" class="space-y-3">
         <div class="flex justify-center py-10"><div class="spinner"></div></div>
+      </div>
+      </div>
+
+      <!-- ตารางห้อง Boarding: การจองห้อง = Job Boarding ที่เลือกห้อง -->
+      <div id="roomsView" class="hidden space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1">
+            <button onclick="shiftRoomDays(-7)" aria-label="สัปดาห์ก่อน" class="w-8 h-8 rounded-full bg-white border border-slate-200 shadow-sm text-slate-600 font-bold">‹</button>
+            <button onclick="roomsGoToday()" class="h-8 px-3 rounded-full bg-white border border-slate-200 shadow-sm text-xs font-semibold text-slate-700">วันนี้</button>
+            <button onclick="shiftRoomDays(7)" aria-label="สัปดาห์ถัดไป" class="w-8 h-8 rounded-full bg-white border border-slate-200 shadow-sm text-slate-600 font-bold">›</button>
+            <span id="roomRangeLabel" class="text-xs text-slate-500 ml-1"></span>
+          </div>
+          <div class="flex gap-1.5">
+            <button id="manageRoomsBtn" onclick="openManageRooms()" class="h-8 px-3 rounded-full bg-white border border-slate-200 shadow-sm text-xs font-semibold text-slate-700">⚙️ จัดการห้อง</button>
+            <button id="bookRoomBtn" onclick="openBookRoom('', '')" class="h-8 px-3 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow">+ จองห้อง</button>
+          </div>
+        </div>
+        <div id="roomGrid" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto"></div>
+        <p class="text-[11px] text-slate-500">แตะช่องว่างเพื่อจองห้องวันนั้น · แตะแถบเพื่อแก้การจอง · ห้องละ 1 บ้านต่อช่วงเวลา</p>
+        <div id="roomUpcoming" class="space-y-2"></div>
       </div>
     </div>
 
@@ -426,6 +454,25 @@
             <input type="date" id="j_endDate" required class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
           </div>
         </div>
+        <div id="j_roomFields" class="hidden space-y-1">
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] font-medium mb-1">🏠 ห้อง</label>
+              <select id="j_room" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                <option value="">— เลือกห้อง —</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium mb-1">เวลาเข้า</label>
+              <input type="time" id="j_checkIn" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium mb-1">เวลาออก</label>
+              <input type="time" id="j_checkOut" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+            </div>
+          </div>
+          <div id="j_roomHint" class="text-[11px]"></div>
+        </div>
         <div class="grid grid-cols-3 gap-2">
           <div>
             <label class="block text-[11px] font-medium mb-1">จำนวนครั้ง (Sessions)</label>
@@ -447,6 +494,79 @@
         <div id="jobsList" class="space-y-2">
           <div class="flex justify-center py-4"><div class="spinner"></div></div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: จองห้อง — เลือกสัตว์ แล้วเปิดฟอร์ม Job Boarding -->
+  <div id="bookRoomModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onclick="if (event.target === this) closeBookRoom()">
+    <div class="bg-white w-full max-w-md rounded-2xl p-4 shadow-xl max-h-[85vh] flex flex-col">
+      <div class="flex justify-between items-start mb-2">
+        <div>
+          <h3 class="text-base font-bold">🏠 จองห้อง — เลือกสัตว์</h3>
+          <p id="bookRoomInfo" class="text-xs text-slate-500"></p>
+        </div>
+        <button onclick="closeBookRoom()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+      </div>
+      <input type="search" id="bookRoomSearch" placeholder="🔍 ชื่อสัตว์ หรือ เจ้าของ" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-indigo-400">
+      <div id="bookRoomList" class="overflow-y-auto space-y-1"></div>
+      <p class="text-[11px] text-slate-500 mt-2">ไม่มีในรายชื่อ? กด "+ Add New Animal" ก่อน แล้วค่อยจองห้อง</p>
+    </div>
+  </div>
+
+  <!-- Modal: จัดการห้อง (เพิ่ม/ลบ, เปิด/ปิดรับจอง, ปิดห้องเป็นช่วงวัน-เวลา) -->
+  <div id="manageRoomsModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onclick="if (event.target === this) closeManageRooms()">
+    <div class="bg-white w-full max-w-md rounded-2xl p-5 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
+      <div class="flex justify-between items-center">
+        <h3 class="text-lg font-bold">⚙️ จัดการห้อง</h3>
+        <button onclick="closeManageRooms()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+      </div>
+      <div>
+        <div class="text-xs font-bold text-slate-700 mb-1.5">🏠 ห้องทั้งหมด</div>
+        <div id="manageRoomList" class="space-y-1.5"></div>
+        <div class="flex gap-2 mt-2">
+          <input type="text" id="newRoomName" maxlength="20" placeholder="ชื่อห้องใหม่ เช่น BR3" class="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-1.5 text-sm">
+          <button type="button" id="addRoomBtn" onclick="addRoom()" class="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3">+ เพิ่มห้อง</button>
+        </div>
+      </div>
+      <form id="closureForm" class="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-2">
+        <div class="flex justify-between items-center">
+          <span id="closureFormTitle" class="text-xs font-bold text-slate-700">🔒 ปิดห้องช่วงเวลา</span>
+          <button type="button" id="rc_cancelBtn" onclick="resetClosureForm()" class="hidden text-[10px] text-red-500 font-semibold underline">ยกเลิกแก้ไข</button>
+        </div>
+        <input type="hidden" id="rc_id">
+        <div class="grid grid-cols-2 gap-2">
+          <div class="col-span-2">
+            <label class="block text-[11px] font-medium mb-1">ห้อง</label>
+            <select id="rc_room" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs"></select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium mb-1">ตั้งแต่วันที่</label>
+            <input type="date" id="rc_startDate" required class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium mb-1">เวลา</label>
+            <input type="time" id="rc_startTime" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium mb-1">ถึงวันที่</label>
+            <input type="date" id="rc_endDate" required class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium mb-1">เวลา</label>
+            <input type="time" id="rc_endTime" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+          </div>
+          <div class="col-span-2">
+            <label class="block text-[11px] font-medium mb-1">เหตุผล</label>
+            <input type="text" id="rc_reason" placeholder="เช่น ซ่อม / มีแขก / ไม่อยู่บ้าน" class="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
+          </div>
+        </div>
+        <p class="text-[10px] text-slate-500">ไม่ใส่เวลา = ปิดทั้งวัน · ปิดทับช่วงที่มีคนจองไม่ได้</p>
+        <button type="submit" id="rc_saveBtn" class="w-full rounded-xl bg-slate-700 hover:bg-slate-800 text-white font-semibold py-2 text-xs shadow">🔒 บันทึกการปิดห้อง</button>
+      </form>
+      <div>
+        <div class="text-xs font-bold text-slate-700 mb-1.5">📅 ช่วงที่ปิดห้อง (ตอนนี้และต่อไป)</div>
+        <div id="closureList" class="space-y-1.5"></div>
       </div>
     </div>
   </div>
@@ -798,6 +918,7 @@ function prefetchOthers() {
     fetchData('getProducts', 'products', function(d) { productsData = d || []; if (!$('page-inventory').classList.contains('hidden')) renderProducts(); });
     fetchData('getRevenueSummary', 'summary', function() {});
     fetchData('getPokerData', 'poker', function() {});
+    fetchData('getRooms', 'rooms', setRoomData);
   }, 300);
 }
 
@@ -816,7 +937,7 @@ function switchTab(tab) {
 }
 
 function reloadVisible() {
-  if (!$('page-pets').classList.contains('hidden')) loadPetData();
+  if (!$('page-pets').classList.contains('hidden')) { loadPetData(); if (petView === 'rooms') loadRooms(); }
   if (!$('page-inventory').classList.contains('hidden')) loadProducts();
   if (!$('page-dashboard').classList.contains('hidden')) loadDashboard();
   if (!$('page-poker').classList.contains('hidden')) loadPoker();
@@ -1092,7 +1213,10 @@ $('addAnimalForm').addEventListener('submit', function(e) {
   }); });
 });
 
-function openJobsModal(petId) {
+// opts.editJobId = เปิดแล้วแก้ Job นั้นเลย · opts.prefill = ฟอร์มจองห้องใหม่ { serviceType, room, startDate }
+var pendingEditJobId = '';
+function openJobsModal(petId, opts) {
+  opts = opts || {};
   var p = findPet(petId) || {};
   $('j_petId').value = petId;
   $('jobModalPetName').textContent = '📅 Jobs & รูปภาพ: ' + (p.name || '');
@@ -1102,16 +1226,25 @@ function openJobsModal(petId) {
   if (savedPhotos) renderPhotos(savedPhotos);
   else $('photoGallery').innerHTML = '<div class="text-xs text-slate-400 py-2">กำลังโหลดรูปภาพ...</div>';
   currentJobsCache = savedJobs || [];
-  if (savedJobs) renderJobs(savedJobs);
+  pendingEditJobId = opts.editJobId || '';
+  if (savedJobs) { renderJobs(savedJobs); if (pendingEditJobId && editJob(pendingEditJobId)) pendingEditJobId = ''; }
   else $('jobsList').innerHTML = '<div class="flex justify-center py-4"><div class="spinner"></div></div>';
+  if (opts.prefill) applyJobPrefill(opts.prefill);
   $('jobsModal').classList.remove('hidden');
+  if (!(roomData.rooms || []).length) loadRooms();
 
   callServer('getPetExtraPhotos', [petId], function(photos) { lsSet('photos_' + petId, photos || []); if (jobsModalShows(petId)) renderPhotos(photos); },
     function(msg, offline) {
       if (offline) showOffline(true);
       if (jobsModalShows(petId) && !savedPhotos) $('photoGallery').innerHTML = '<div class="text-xs text-red-500 py-2">โหลดรูปไม่สำเร็จ: ' + esc(msg) + '</div>';
     });
-  callServer('getPetJobs', [petId], function(jobs) { lsSet('jobs_' + petId, jobs || []); if (!jobsModalShows(petId)) return; currentJobsCache = jobs || []; renderJobs(currentJobsCache); },
+  callServer('getPetJobs', [petId], function(jobs) {
+      lsSet('jobs_' + petId, jobs || []);
+      if (!jobsModalShows(petId)) return;
+      currentJobsCache = jobs || [];
+      renderJobs(currentJobsCache);
+      if (pendingEditJobId && editJob(pendingEditJobId)) pendingEditJobId = '';
+    },
     function(msg, offline) {
       if (offline) showOffline(true);
       if (jobsModalShows(petId) && !savedJobs) $('jobsList').innerHTML = '<div class="text-xs text-red-500 py-2">โหลด Jobs ไม่สำเร็จ: ' + esc(msg) + '</div>';
@@ -1187,6 +1320,9 @@ function resetJobForm() {
   $('j_endDate').value = todayStr();
   sessionsTouched = false;
   syncSessions();
+  fillRoomSelects();
+  $('j_room').value = '';
+  toggleRoomFields();
   $('jobFormTitle').textContent = '➕ เพิ่ม Job งานรับดูแลใหม่';
   $('cancelEditJobBtn').classList.add('hidden');
   $('j_submitBtn').textContent = '+ บันทึก Job ใหม่';
@@ -1195,7 +1331,7 @@ function resetJobForm() {
 
 function editJob(jobId) {
   var job = currentJobsCache.find(function(j) { return String(j.jobId) === String(jobId); });
-  if (!job) return;
+  if (!job) return false;
   $('j_jobId').value = job.jobId;
   var typeSel = $('j_type');
   if (job.type && !Array.prototype.some.call(typeSel.options, function(o) { return o.value === job.type; })) {
@@ -1212,11 +1348,27 @@ function editJob(jobId) {
   $('j_sessions').value = job.sessions || autoDays;
   sessionsTouched = !!job.sessions && job.sessions !== autoDays;
   $('j_note').value = job.note || '';
+  fillRoomSelects();
+  ensureRoomOption(job.room);
+  $('j_room').value = job.room || '';
+  $('j_checkIn').value = job.checkInTime || '';
+  $('j_checkOut').value = job.checkOutTime || '';
+  toggleRoomFields();
   $('jobFormTitle').textContent = '✏️ แก้ไข Job (ID: ' + job.jobId + ')';
   $('cancelEditJobBtn').classList.remove('hidden');
   $('j_submitBtn').textContent = '💾 บันทึกการแก้ไข Job';
   var modalBox = document.querySelector('#jobsModal > div');
   if (modalBox) modalBox.scrollTo({ top: 0, behavior: 'smooth' });
+  return true;
+}
+
+function applyJobPrefill(p) {
+  if (p.serviceType) $('j_type').value = p.serviceType;
+  if (p.startDate) { $('j_startDate').value = p.startDate; $('j_endDate').value = p.endDate || ymdAdd(p.startDate, 1); }
+  syncSessions();
+  if (p.room) { ensureRoomOption(p.room); $('j_room').value = p.room; }
+  toggleRoomFields();
+  $('jobFormTitle').textContent = '🏠 จองห้อง' + (p.room ? ' ' + p.room : '') + ' — Job Boarding ใหม่';
 }
 
 function renderPhotos(photos) {
@@ -1253,6 +1405,8 @@ function renderJobs(jobs) {
           '<button onclick="deleteJobHandler(\'' + jsq(j.jobId) + '\')" title="ลบ Job" class="bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-semibold px-1.5 py-0.5 rounded">🗑️</button>' +
         '</div>' +
         '<div class="text-slate-500">🗓️ ' + esc(j.startDate || '-') + ' ถึง ' + esc(j.endDate || '-') + (j.source ? ' · ' + esc(j.source) : '') + '</div>' +
+        (j.room ? '<div class="text-slate-600">🏠 ห้อง <b>' + esc(j.room) + '</b>' + (j.checkInTime ? ' · เข้า ' + esc(j.checkInTime) : '') + (j.checkOutTime ? ' · ออก ' + esc(j.checkOutTime) : '') + '</div>'
+          : (j.type === 'Boarding' && (j.endDate || j.startDate) >= todayStr() ? '<div class="text-amber-700">🏠 ยังไม่เลือกห้อง — กดแก้ไขเพื่อเลือกห้อง</div>' : '')) +
         (details.length ? '<div class="text-[11px] text-slate-600 bg-slate-50 px-2 py-1 rounded border border-slate-100 flex flex-wrap gap-x-3 gap-y-0.5">' + details.join(' | ') + '</div>' : '') +
         (j.note ? '<div class="text-[11px] text-slate-500">📝 ' + esc(j.note) + '</div>' : '') +
       '</div>';
@@ -1271,6 +1425,7 @@ function deleteJobHandler(jobId) {
       if (res && res.jobs) { currentJobsCache = res.jobs; renderJobs(res.jobs); }
     }
     if (res && res.pets) setPets(res.pets);
+    if (res && res.roomData) setRoomData(res.roomData);
   }, function(msg) { alert('ลบ Job ไม่สำเร็จ: ' + msg); });
 }
 
@@ -1286,6 +1441,10 @@ $('addJobForm').addEventListener('submit', function(e) {
     price: $('j_price').value, tip: $('j_tip').value, pickupPrice: $('j_pickupPrice').value, cost: $('j_cost').value,
     startDate: startDate, endDate: endDate, sessions: $('j_sessions').value, note: $('j_note').value.trim()
   };
+  var boarding = payload.serviceType === 'Boarding';
+  payload.room = boarding ? $('j_room').value : '';
+  payload.checkInTime = boarding ? $('j_checkIn').value : '';
+  payload.checkOutTime = boarding ? $('j_checkOut').value : '';
   callServer('saveJob', [payload], function(res) {
     if (res && res.jobs) lsSet('jobs_' + payload.petId, res.jobs);
     if (jobsModalShows(payload.petId)) {
@@ -1293,11 +1452,360 @@ $('addJobForm').addEventListener('submit', function(e) {
       if (res && res.jobs) { currentJobsCache = res.jobs; renderJobs(res.jobs); }
     }
     if (res && res.pets) { setPets(res.pets); }
+    if (res && res.roomData) setRoomData(res.roomData);
   }, function(msg) {
     setBusy(btn, false, isEdit ? '💾 บันทึกการแก้ไข Job' : '+ บันทึก Job ใหม่');
     alert('เกิดข้อผิดพลาด: ' + msg);
   });
 });
+
+// === ห้องรับ Boarding (BR1 / BR2 / LV) ===
+// การจองห้อง = Job Boarding ที่เลือกห้อง · ห้องละ 1 บ้านต่อช่วงเวลา (บ้านเดียวกัน = เจ้าของชื่อเดียวกัน)
+// เซิร์ฟเวอร์ตรวจซ้ำทุกครั้งที่บันทึก — ข้อความเตือนในฟอร์มเป็นแค่ตัวช่วย
+var roomData = lsGet('rooms') || { rooms: [], closures: [], bookings: [] };
+var petView = 'list';
+var ROOM_DAYS = 21, ROOM_COL = 44;
+var roomStart = '';
+var TH_DAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+var ROOM_COLORS = ['bg-indigo-500', 'bg-emerald-500', 'bg-rose-500', 'bg-sky-600', 'bg-violet-500', 'bg-teal-600', 'bg-orange-500', 'bg-fuchsia-500'];
+
+function ymdAdd(ds, n) { return new Date(Date.parse(ds + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
+function dayMin(ds) { return Date.parse(ds + 'T00:00:00Z') / 60000; }
+function timeMin(t) { var m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+// ช่วงเวลาเป็นนาที — ไม่ใส่เวลา = เต็มวัน (เหมือนฝั่งเซิร์ฟเวอร์)
+function stayMinutes(sd, st, ed, et) {
+  if (!sd) return null;
+  var a = dayMin(sd), b = dayMin(ed || sd);
+  if (isNaN(a) || isNaN(b)) return null;
+  var s = timeMin(st), e = timeMin(et);
+  return { start: a + (s == null ? 0 : s), end: b + (e == null ? 1440 : e) };
+}
+function rangesOverlap(x, y) { return !!(x && y && x.start < y.end && y.start < x.end); }
+function sameText(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+function householdOf(petId, owner) {
+  if (owner === undefined) { var p = findPet(petId); owner = p ? p.owner : ''; }
+  owner = String(owner || '').trim().toLowerCase();
+  return owner ? 'owner:' + owner : 'pet:' + String(petId || '').toLowerCase();
+}
+function hashStr(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
+function utcDay(ds) { return new Date(Date.parse(ds + 'T00:00:00Z')); }
+function dm(ds) { var p = String(ds || '').split('-'); return p.length === 3 ? (+p[2]) + '/' + (+p[1]) : String(ds || ''); }
+function wdDm(ds) { return TH_DAYS[utcDay(ds).getUTCDay()] + ' ' + dm(ds); }
+function thShort(ds) { var d = utcDay(ds); return d.getUTCDate() + ' ' + TH_MONTHS[d.getUTCMonth()]; }
+function stayText(x) {
+  return wdDm(x.startDate) + (x.startTime ? ' ' + x.startTime : '') + ' → ' + wdDm(x.endDate || x.startDate) + (x.endTime ? ' ' + x.endTime : '');
+}
+function findRoom(name) { return (roomData.rooms || []).find(function(r) { return sameText(r.name, name); }); }
+
+function setRoomData(d) {
+  if (!d || !d.rooms) return;
+  roomData = d;
+  lsSet('rooms', d);
+  fillRoomSelects();
+  if (petView === 'rooms') renderRoomsView();
+  if (!$('manageRoomsModal').classList.contains('hidden')) renderManageRooms();
+  updateRoomHint();
+}
+function loadRooms() {
+  fetchData('getRooms', 'rooms', setRoomData, function(msg) {
+    if (!(roomData.rooms || []).length && petView === 'rooms') $('roomGrid').innerHTML = errorBox(msg);
+  });
+}
+
+function setPetView(v) {
+  petView = v;
+  ['list', 'rooms'].forEach(function(k) {
+    $('pview-' + k).className = k === v ? 'flex-1 py-1.5 rounded-full font-semibold bg-white shadow text-indigo-700' : 'flex-1 py-1.5 rounded-full font-semibold text-slate-600';
+  });
+  $('petListView').classList.toggle('hidden', v !== 'list');
+  $('roomsView').classList.toggle('hidden', v !== 'rooms');
+  if (v === 'rooms') { renderRoomsView(); loadRooms(); }
+}
+function shiftRoomDays(n) { roomStart = ymdAdd(roomStart || ymdAdd(todayStr(), -2), n); renderRoomGrid(); }
+function roomsGoToday() { roomStart = ymdAdd(todayStr(), -2); renderRoomGrid(); }
+function renderRoomsView() { renderRoomGrid(); renderRoomUpcoming(); }
+
+function roomBarHtml(it, g0, g1) {
+  var s = Math.max(it.m.start, g0), e = Math.min(it.m.end, g1);
+  var pos = 'left:' + ((s - g0) / 1440 * ROOM_COL + 1).toFixed(1) + 'px;width:' + Math.max(8, (e - s) / 1440 * ROOM_COL - 2).toFixed(1) +
+    'px;top:' + (5 + it.lane * 24) + 'px;height:20px';
+  if (it.kind === 'closure') {
+    var c = it.c;
+    return '<button type="button" data-closure="' + esc(c.closureId) + '" onclick="editClosure(\'' + jsq(c.closureId) + '\')" title="' +
+      esc('ปิด ' + stayText(c) + (c.reason ? ' · ' + c.reason : '')) + '" class="room-closure absolute z-10 rounded-md text-[10px] font-semibold text-slate-700 px-1 truncate text-left" style="' + pos + '">🔒 ' + esc(c.reason || 'ปิด') + '</button>';
+  }
+  var b = it.b;
+  var color = b.room ? ROOM_COLORS[hashStr(householdOf(b.petId, b.owner)) % ROOM_COLORS.length] : 'bg-amber-500';
+  return '<button type="button" data-job="' + esc(b.jobId) + '" onclick="openStay(\'' + jsq(b.petId) + '\', \'' + jsq(b.jobId) + '\')" title="' +
+    esc(b.petName + (b.owner ? ' (' + b.owner + ')' : '') + ' · ' + stayText(b)) + '" class="absolute z-10 rounded-md text-[10px] font-semibold text-white px-1 truncate text-left shadow-sm ' + color + '" style="' + pos + '">' + esc(b.petName) + '</button>';
+}
+
+function renderRoomGrid() {
+  if (!roomStart) roomStart = ymdAdd(todayStr(), -2);
+  var today = todayStr(), g0 = dayMin(roomStart), g1 = g0 + ROOM_DAYS * 1440, trackW = ROOM_DAYS * ROOM_COL;
+  var days = [];
+  for (var i = 0; i < ROOM_DAYS; i++) days.push(ymdAdd(roomStart, i));
+  $('roomRangeLabel').textContent = thShort(days[0]) + ' – ' + thShort(days[ROOM_DAYS - 1]);
+  var now = new Date(), nowMin = dayMin(today) + now.getHours() * 60 + now.getMinutes();
+  var nowLine = nowMin > g0 && nowMin < g1 ? '<div class="absolute top-0 bottom-0 w-0.5 bg-rose-500/70 z-10 pointer-events-none" style="left:' + ((nowMin - g0) / 1440 * ROOM_COL).toFixed(1) + 'px"></div>' : '';
+
+  var html = '<div class="flex border-b border-slate-200 bg-slate-50"><div class="sticky left-0 z-20 w-16 shrink-0 bg-slate-50 border-r border-slate-200"></div><div class="flex">' +
+    days.map(function(ds) {
+      var d = utcDay(ds), wd = d.getUTCDay();
+      var cls = ds === today ? 'bg-indigo-600 text-white' : (wd === 0 || wd === 6 ? 'bg-amber-50 text-slate-600' : 'text-slate-600');
+      return '<div class="w-11 shrink-0 text-center py-1 border-l border-slate-100 ' + cls + '"><div class="text-[9px] leading-tight">' + TH_DAYS[wd] +
+        '</div><div class="text-xs font-bold leading-tight">' + d.getUTCDate() + '</div></div>';
+    }).join('') + '</div></div>';
+
+  var rows = (roomData.rooms || []).map(function(r) { return { key: r.name, label: r.name, room: r }; });
+  var waiting = (roomData.bookings || []).some(function(b) { return !b.room && (b.endDate || b.startDate) >= today; });
+  if (waiting) rows.push({ key: '', label: 'ยังไม่มีห้อง', room: null });
+  rows.forEach(function(row) {
+    var items = [];
+    (roomData.bookings || []).forEach(function(b) {
+      if (row.room ? !sameText(b.room, row.key) : (b.room || (b.endDate || b.startDate) < today)) return;
+      var m = stayMinutes(b.startDate, b.startTime, b.endDate, b.endTime);
+      if (m && m.end > g0 && m.start < g1) items.push({ kind: 'stay', b: b, m: m });
+    });
+    if (row.room) {
+      (roomData.closures || []).forEach(function(c) {
+        if (!sameText(c.room, row.key)) return;
+        var m = stayMinutes(c.startDate, c.startTime, c.endDate, c.endTime);
+        if (m && m.end > g0 && m.start < g1) items.push({ kind: 'closure', c: c, m: m });
+      });
+    }
+    // แถบที่ทับกัน (เช่น แมวบ้านเดียวกัน 2 ตัว) แยกเป็นหลายบรรทัด
+    items.sort(function(a, b) { return a.m.start - b.m.start; });
+    var laneEnds = [];
+    items.forEach(function(it) {
+      var lane = laneEnds.findIndex(function(end) { return end <= it.m.start; });
+      if (lane === -1) { lane = laneEnds.length; laneEnds.push(0); }
+      laneEnds[lane] = it.m.end;
+      it.lane = lane;
+    });
+    var h = Math.max(1, laneEnds.length) * 24 + 10;
+    var closed = row.room && !row.room.open;
+    html += '<div class="flex border-b border-slate-100" data-room="' + esc(row.key) + '">' +
+      '<div class="room-name sticky left-0 z-20 w-16 shrink-0 bg-white border-r border-slate-200 px-1.5 flex flex-col justify-center" style="height:' + h + 'px">' +
+        '<span class="text-xs font-bold ' + (row.room ? 'text-slate-800' : 'text-amber-700') + '">' + esc(row.label) + '</span>' +
+        (closed ? '<span class="text-[9px] font-semibold text-red-600">ปิดรับจอง</span>' : '') +
+      '</div>' +
+      '<div class="relative shrink-0' + (closed ? ' room-closed' : '') + '" style="width:' + trackW + 'px;height:' + h + 'px">' +
+        days.map(function(ds, i) {
+          var cell = 'left:' + (i * ROOM_COL) + 'px;width:' + ROOM_COL + 'px';
+          var cls = 'absolute top-0 bottom-0 border-l border-slate-100' + (ds === today ? ' bg-indigo-50' : '');
+          return row.room
+            ? '<div data-day="' + ds + '" class="' + cls + ' cursor-pointer hover:bg-indigo-100" style="' + cell + '" onclick="openBookRoom(\'' + jsq(row.key) + '\', \'' + ds + '\')"></div>'
+            : '<div class="' + cls + '" style="' + cell + '"></div>';
+        }).join('') +
+        items.map(function(it) { return roomBarHtml(it, g0, g1); }).join('') + nowLine +
+      '</div></div>';
+  });
+  if (!rows.length) html += '<div class="text-xs text-slate-400 text-center py-6">ยังไม่มีห้อง — กด "⚙️ จัดการห้อง" เพื่อเพิ่ม</div>';
+  $('roomGrid').innerHTML = '<div style="width:' + (64 + trackW) + 'px">' + html + '</div>';
+}
+
+function renderRoomUpcoming() {
+  var today = todayStr();
+  var list = (roomData.bookings || []).filter(function(b) { return (b.endDate || b.startDate) >= today; })
+    .sort(function(a, b) { return (a.startDate + (a.startTime || '00:00')).localeCompare(b.startDate + (b.startTime || '00:00')); });
+  if (!list.length) { $('roomUpcoming').innerHTML = '<div class="text-center text-xs text-slate-400 py-3">ยังไม่มีการจองห้องที่กำลังจะมาถึง</div>'; return; }
+  var pill = 'shrink-0 text-[10px] font-semibold rounded-full px-2 py-0.5 ';
+  $('roomUpcoming').innerHTML = '<div class="text-xs font-bold text-slate-700">📋 การจองตอนนี้และที่กำลังจะมา</div>' + list.map(function(b) {
+    var tag = b.startDate === today ? '<span class="' + pill + 'bg-emerald-100 text-emerald-700">เข้าวันนี้</span>'
+      : b.endDate === today ? '<span class="' + pill + 'bg-amber-100 text-amber-700">ออกวันนี้</span>'
+      : b.startDate < today ? '<span class="' + pill + 'bg-indigo-100 text-indigo-700">อยู่ตอนนี้</span>' : '';
+    return '<button type="button" onclick="openStay(\'' + jsq(b.petId) + '\', \'' + jsq(b.jobId) + '\')" class="w-full text-left bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 flex items-center gap-2">' +
+      '<span class="w-14 shrink-0 text-center rounded-lg text-xs font-bold py-1 ' + (b.room ? 'bg-slate-100 text-slate-700' : 'bg-amber-100 text-amber-700') + '">' + esc(b.room || 'ไม่มีห้อง') + '</span>' +
+      '<span class="flex-1 min-w-0"><span class="block text-sm font-semibold truncate">' + esc(b.petName) + (b.owner ? ' <span class="text-xs font-normal text-slate-500">(' + esc(b.owner) + ')</span>' : '') + '</span>' +
+      '<span class="block text-[11px] text-slate-500">' + esc(stayText(b)) + '</span></span>' + tag + '</button>';
+  }).join('');
+}
+
+function openStay(petId, jobId) { openJobsModal(petId, { editJobId: jobId }); }
+
+// ---- ฟอร์ม Job: ห้อง + เวลาเข้า/ออก (เฉพาะ Boarding)
+function fillRoomSelects() {
+  var rooms = roomData.rooms || [];
+  var sel = $('j_room'), cur = sel.value;
+  sel.innerHTML = '<option value="">— เลือกห้อง —</option>' + rooms.map(function(r) {
+    return '<option value="' + esc(r.name) + '"' + (r.open ? '' : ' disabled') + '>' + esc(r.name) + (r.open ? '' : ' (ปิดรับจอง)') + '</option>';
+  }).join('');
+  if (cur) { ensureRoomOption(cur); sel.value = cur; }
+  var rc = $('rc_room'), rcCur = rc.value;
+  rc.innerHTML = rooms.map(function(r) { return '<option value="' + esc(r.name) + '">' + esc(r.name) + '</option>'; }).join('');
+  if (rcCur && findRoom(rcCur)) rc.value = rcCur;
+}
+// ห้องที่ Job นี้อยู่แล้วต้องเลือกได้เสมอ (แม้ห้องจะปิดรับจองไปแล้ว หรือรายชื่อห้องยังโหลดไม่เสร็จ)
+function ensureRoomOption(name) {
+  if (!name) return;
+  var sel = $('j_room');
+  var opt = Array.prototype.find.call(sel.options, function(o) { return sameText(o.value, name); });
+  if (!opt) { opt = document.createElement('option'); opt.value = name; opt.textContent = name; sel.appendChild(opt); }
+  opt.disabled = false;
+}
+function toggleRoomFields() {
+  $('j_roomFields').classList.toggle('hidden', $('j_type').value !== 'Boarding');
+  updateRoomHint();
+}
+function roomProblem(b) {
+  var r = findRoom(b.room);
+  if (!r) return (roomData.rooms || []).length ? 'ไม่พบห้อง ' + b.room : '';
+  var m = stayMinutes(b.startDate, b.startTime, b.endDate, b.endTime);
+  if (!m || m.end <= m.start) return 'เวลาออกต้องหลังเวลาเข้า';
+  var self = b.jobId ? (roomData.bookings || []).find(function(x) { return sameText(x.jobId, b.jobId); }) : null;
+  if (self && sameText(self.room, r.name) && self.startDate === b.startDate && self.endDate === b.endDate &&
+      (self.startTime || '') === (b.startTime || '') && (self.endTime || '') === (b.endTime || '')) return '';
+  if (!r.open) return 'ห้อง ' + r.name + ' ปิดรับจองอยู่';
+  var c = (roomData.closures || []).find(function(x) { return sameText(x.room, r.name) && rangesOverlap(m, stayMinutes(x.startDate, x.startTime, x.endDate, x.endTime)); });
+  if (c) return 'ห้อง ' + r.name + ' ปิด ' + stayText(c) + (c.reason ? ' (' + c.reason + ')' : '');
+  var mine = householdOf(b.petId);
+  var o = (roomData.bookings || []).find(function(x) {
+    return sameText(x.room, r.name) && !(b.jobId && sameText(x.jobId, b.jobId)) && householdOf(x.petId, x.owner) !== mine &&
+      rangesOverlap(m, stayMinutes(x.startDate, x.startTime, x.endDate, x.endTime));
+  });
+  return o ? 'ห้อง ' + r.name + ' ไม่ว่าง: ' + o.petName + (o.owner ? ' (' + o.owner + ')' : '') + ' ' + stayText(o) : '';
+}
+function updateRoomHint() {
+  var el = $('j_roomHint');
+  if (!el) return;
+  var room = $('j_room').value;
+  if ($('j_type').value !== 'Boarding') { el.innerHTML = ''; return; }
+  if (!room) { el.innerHTML = '<span class="text-slate-500">เลือกห้องเพื่อให้ขึ้นในตารางห้อง · ไม่ใส่เวลา = เต็มวัน</span>'; return; }
+  var msg = roomProblem({ jobId: $('j_jobId').value, petId: $('j_petId').value, room: room, startDate: $('j_startDate').value,
+    startTime: $('j_checkIn').value, endDate: $('j_endDate').value || $('j_startDate').value, endTime: $('j_checkOut').value });
+  el.innerHTML = msg ? '<span class="text-red-600 font-semibold">⛔ ' + esc(msg) + '</span>'
+    : '<span class="text-emerald-700 font-semibold">✅ ห้อง ' + esc(room) + ' ว่างช่วงนี้</span>';
+}
+$('j_type').addEventListener('change', toggleRoomFields);
+['j_room', 'j_checkIn', 'j_checkOut', 'j_startDate', 'j_endDate'].forEach(function(id) {
+  ['input', 'change'].forEach(function(ev) { $(id).addEventListener(ev, updateRoomHint); });
+});
+
+// ---- จองห้อง: เลือกสัตว์ → เปิดฟอร์ม Job Boarding ที่กรอกห้องกับวันไว้แล้ว
+var bookTarget = { room: '', date: '' };
+function openBookRoom(room, date) {
+  bookTarget = { room: room || '', date: date || todayStr() };
+  $('bookRoomInfo').textContent = (bookTarget.room ? 'ห้อง ' + bookTarget.room + ' · ' : '') + 'เข้า ' + wdDm(bookTarget.date);
+  $('bookRoomSearch').value = '';
+  renderBookRoomList();
+  $('bookRoomModal').classList.remove('hidden');
+}
+function closeBookRoom() { $('bookRoomModal').classList.add('hidden'); }
+function renderBookRoomList() {
+  var q = $('bookRoomSearch').value.trim().toLowerCase();
+  var list = petsData.filter(function(p) { return !q || [p.name, p.owner].join(' ').toLowerCase().indexOf(q) !== -1; }).slice(0, 60);
+  $('bookRoomList').innerHTML = list.length ? list.map(function(p) {
+    return '<button type="button" onclick="pickPetForRoom(\'' + jsq(p.id) + '\')" class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 border border-slate-100 flex items-center justify-between gap-2">' +
+      '<span class="text-sm font-semibold">' + esc(p.name) + '</span><span class="text-xs text-slate-500 truncate">' + esc(p.owner || '') + '</span></button>';
+  }).join('') : '<div class="text-xs text-slate-400 text-center py-4">ไม่พบสัตว์ที่ค้นหา</div>';
+}
+$('bookRoomSearch').addEventListener('input', renderBookRoomList);
+function pickPetForRoom(petId) {
+  closeBookRoom();
+  openJobsModal(petId, { prefill: { serviceType: 'Boarding', room: bookTarget.room, startDate: bookTarget.date } });
+}
+
+// ---- จัดการห้อง
+function openManageRooms() {
+  resetClosureForm();
+  renderManageRooms();
+  $('manageRoomsModal').classList.remove('hidden');
+  if (!(roomData.rooms || []).length) loadRooms();
+}
+function closeManageRooms() { $('manageRoomsModal').classList.add('hidden'); }
+function renderManageRooms() {
+  var today = todayStr();
+  $('manageRoomList').innerHTML = (roomData.rooms || []).map(function(r) {
+    return '<div class="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2" data-room="' + esc(r.name) + '">' +
+      '<span class="font-bold text-sm flex-1">' + esc(r.name) + '</span>' +
+      '<button type="button" data-action="toggle" onclick="toggleRoomOpen(\'' + jsq(r.name) + '\')" class="text-[11px] font-semibold rounded-full px-3 py-1 ' +
+        (r.open ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700') + '">' + (r.open ? '● เปิดรับจอง' : '● ปิดรับจอง') + '</button>' +
+      '<button type="button" data-action="delete" onclick="deleteRoomHandler(\'' + jsq(r.name) + '\')" title="ลบห้อง" class="text-red-600 bg-red-50 hover:bg-red-100 rounded-lg px-2 py-1 text-xs">🗑️</button>' +
+    '</div>';
+  }).join('') || '<div class="text-xs text-slate-400">ยังไม่มีห้อง</div>';
+  var list = (roomData.closures || []).filter(function(c) { return (c.endDate || c.startDate) >= today; })
+    .sort(function(a, b) { return (a.startDate + (a.startTime || '')).localeCompare(b.startDate + (b.startTime || '')); });
+  $('closureList').innerHTML = list.length ? list.map(function(c) {
+    return '<div class="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs" data-closure="' + esc(c.closureId) + '">' +
+      '<span class="font-bold w-10 shrink-0">' + esc(c.room) + '</span>' +
+      '<span class="flex-1 min-w-0"><span class="block">' + esc(stayText(c)) + '</span>' + (c.reason ? '<span class="block text-slate-500 truncate">' + esc(c.reason) + '</span>' : '') + '</span>' +
+      '<button type="button" data-action="edit" onclick="editClosure(\'' + jsq(c.closureId) + '\')" class="bg-slate-100 hover:bg-slate-200 rounded px-2 py-0.5 text-[10px] font-semibold">✏️</button>' +
+      '<button type="button" data-action="delete" onclick="deleteClosureHandler(\'' + jsq(c.closureId) + '\')" title="ลบช่วงปิดห้อง" class="bg-red-50 hover:bg-red-100 text-red-600 rounded px-2 py-0.5 text-[10px] font-semibold">🗑️</button>' +
+    '</div>';
+  }).join('') : '<div class="text-xs text-slate-400">ไม่มีช่วงที่ปิดห้อง</div>';
+}
+function addRoom() {
+  var name = $('newRoomName').value.trim();
+  if (!name) return alert('กรุณาใส่ชื่อห้อง');
+  var btn = $('addRoomBtn');
+  btn.disabled = true;
+  callServer('saveRoom', [{ name: name, isNew: true }], function(res) {
+    btn.disabled = false;
+    $('newRoomName').value = '';
+    if (res) setRoomData(res.roomData);
+  }, function(msg) { btn.disabled = false; alert('เพิ่มห้องไม่สำเร็จ: ' + msg); });
+}
+function toggleRoomOpen(name) {
+  var r = findRoom(name);
+  if (!r) return;
+  if (r.open && !confirm('ปิดรับจองห้อง ' + r.name + '?\nการจองที่มีอยู่ยังอยู่ แต่จองใหม่ไม่ได้จนกว่าจะเปิดอีกครั้ง')) return;
+  callServer('saveRoom', [{ name: r.name, open: !r.open }], function(res) { if (res) setRoomData(res.roomData); },
+    function(msg) { alert('บันทึกไม่สำเร็จ: ' + msg); });
+}
+function deleteRoomHandler(name) {
+  if (!confirm('ลบห้อง ' + name + '?\n(ลบได้เมื่อไม่มีการจองที่ยังไม่จบ · การจองที่ผ่านมายังเก็บชื่อห้องไว้)')) return;
+  callServer('deleteRoom', [name], function(res) { if (res) setRoomData(res.roomData); },
+    function(msg) { alert('ลบห้องไม่สำเร็จ: ' + msg); });
+}
+function resetClosureForm() {
+  $('closureForm').reset();
+  $('rc_id').value = '';
+  $('rc_startDate').value = todayStr();
+  $('rc_endDate').value = todayStr();
+  fillRoomSelects();
+  $('closureFormTitle').textContent = '🔒 ปิดห้องช่วงเวลา';
+  $('rc_cancelBtn').classList.add('hidden');
+  $('rc_saveBtn').textContent = '🔒 บันทึกการปิดห้อง';
+  $('rc_saveBtn').disabled = false;
+}
+function editClosure(id) {
+  var c = (roomData.closures || []).find(function(x) { return x.closureId === id; });
+  if (!c) return;
+  if ($('manageRoomsModal').classList.contains('hidden')) { renderManageRooms(); $('manageRoomsModal').classList.remove('hidden'); }
+  fillRoomSelects();
+  $('rc_id').value = c.closureId;
+  $('rc_room').value = c.room;
+  $('rc_startDate').value = c.startDate;
+  $('rc_startTime').value = c.startTime || '';
+  $('rc_endDate').value = c.endDate || c.startDate;
+  $('rc_endTime').value = c.endTime || '';
+  $('rc_reason').value = c.reason || '';
+  $('closureFormTitle').textContent = '✏️ แก้ช่วงปิดห้อง ' + c.room;
+  $('rc_cancelBtn').classList.remove('hidden');
+  $('rc_saveBtn').textContent = '💾 บันทึกการแก้ไข';
+}
+function deleteClosureHandler(id) {
+  if (!confirm('ลบช่วงปิดห้องนี้? (ห้องจะกลับมาจองได้)')) return;
+  callServer('deleteRoomClosure', [id], function(res) {
+    if ($('rc_id').value === id) resetClosureForm();
+    if (res) setRoomData(res.roomData);
+  }, function(msg) { alert('ลบไม่สำเร็จ: ' + msg); });
+}
+$('closureForm').addEventListener('submit', function(e) {
+  e.preventDefault();
+  var data = { closureId: $('rc_id').value, room: $('rc_room').value, startDate: $('rc_startDate').value, startTime: $('rc_startTime').value,
+    endDate: $('rc_endDate').value || $('rc_startDate').value, endTime: $('rc_endTime').value, reason: $('rc_reason').value.trim() };
+  if (!data.room) return alert('กรุณาเลือกห้อง');
+  if (data.endDate < data.startDate) return alert('วันสิ้นสุดต้องไม่ก่อนวันเริ่ม');
+  var btn = $('rc_saveBtn');
+  btn.disabled = true;
+  callServer('saveRoomClosure', [data], function(res) {
+    resetClosureForm();
+    if (res) setRoomData(res.roomData);
+  }, function(msg) { btn.disabled = false; alert('ปิดห้องไม่สำเร็จ: ' + msg); });
+});
+fillRoomSelects();
 
 // === Inventory Functions ===
 function loadProducts() {

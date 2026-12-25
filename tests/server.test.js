@@ -35,6 +35,7 @@ class Range {
     }
   }
   setValue(v) { this.setValues([[v]]); }
+  setNumberFormat(f) { this.sheet.formats.push({ r: this.r, c: this.c, nr: this.nr, nc: this.nc, f }); return this; }
   clearContent() { this.setValues(Array.from({ length: this.nr }, () => Array(this.nc).fill(''))); }
 }
 
@@ -43,6 +44,7 @@ class Sheet {
     this.name = name;
     this.rows = rows.map(r => r.slice());
     this.maxCols = maxCols || Math.max(26, ...this.rows.map(r => r.length));
+    this.formats = [];
   }
   getLastRow() {
     for (let i = this.rows.length - 1; i >= 0; i--) {
@@ -136,7 +138,9 @@ function load(opts) {
     CacheService: { getScriptCache: () => cache },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; } }) },
     Utilities: {
-      formatDate: d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'),
+      formatDate: (d, tz, fmt) => fmt === 'HH:mm'
+        ? String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+        : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'),
       getUuid: () => crypto.randomUUID(),
       base64Decode: s => s,
       newBlob: (bytes, mime, name) => ({ name })
@@ -438,6 +442,200 @@ test('items sold are counted in the month they were sold, so a year can be count
   assert.strictEqual(s.soldCount, 3);
   assert.strictEqual(s.monthlyData['2025-11'].SoldCount, 1);
   assert.strictEqual(s.monthlyData['2026-03'].SoldCount, 2);
+});
+
+// ---------- Rooms (Boarding room booking) ----------
+const booking = (petId, room, from, fromTime, to, toTime, extra) => Object.assign({
+  petId, serviceType: 'Boarding', room, startDate: from, checkInTime: fromTime, endDate: to, checkOutTime: toTime, price: 50
+}, extra || {});
+const lastJobRow = w => w.sheets.Jobs.rows[w.sheets.Jobs.rows.length - 1];
+const roomJob = (res, room) => plain(res.jobs).find(j => j.room === room);
+
+test('first use creates the Rooms sheet with BR1, BR2 and LV open', () => {
+  const w = load();
+  const d = plain(w.ctx.getRooms());
+  assert.deepStrictEqual(d.rooms.map(r => [r.name, r.open]), [['BR1', true], ['BR2', true], ['LV', true]]);
+  assert.ok(w.sheets.Rooms, 'Rooms sheet was not created');
+});
+
+test('a Boarding job saves its room and check-in/out times in Jobs columns M-O', () => {
+  const w = load();
+  const res = w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00'));
+  assert.deepStrictEqual(plain(lastJobRow(w).slice(12, 15)), ['BR1', '14:00', '11:00']);
+  assert.deepStrictEqual(plain(w.sheets.Jobs.rows[0].slice(12, 15)), ['Room', 'Check-in Time', 'Check-out Time']);
+  const job = roomJob(res, 'BR1');
+  assert.deepStrictEqual([job.checkInTime, job.checkOutTime], ['14:00', '11:00']);
+});
+
+test('times are written as text so Sheets does not turn them into time values', () => {
+  const w = load();
+  w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00'));
+  const r = w.sheets.Jobs.rows.length;
+  assert.ok(w.sheets.Jobs.formats.some(f => f.f === '@' && f.r === r && f.c <= 14 && f.c + f.nc - 1 >= 15), 'check-in/out cells not formatted as text');
+});
+
+test('the room schedule lists bookings with pet name and owner', () => {
+  const w = load();
+  w.ctx.saveJob(booking('aaaa1111', 'BR2', dayOffset(3), '09:00', dayOffset(5), '18:00'));
+  const b = plain(w.next().getRooms()).bookings.find(x => x.room === 'BR2');
+  assert.deepStrictEqual([b.petName, b.owner, b.startDate, b.startTime, b.endDate, b.endTime],
+    ['Mochi', 'Ann', dayOffset(3), '09:00', dayOffset(5), '18:00']);
+});
+
+test('another household cannot book a room that is taken at overlapping times', () => {
+  const w = load();
+  w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00'));
+  assert.throws(() => w.ctx.saveJob(booking('bbbb2222', 'BR1', dayOffset(11), '10:00', dayOffset(13), '10:00')), /ไม่ว่าง[\s\S]*Mochi/);
+});
+
+test('pets of the same household can share a room', () => {
+  const w = load();
+  w.sheets['Animals Lover'].rows.push(['dddd4444', 'Nori', 'Cat', '', 'Ann', '', '', '']);
+  w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00'));
+  w.ctx.saveJob(booking('dddd4444', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00'));
+  assert.strictEqual(plain(w.ctx.getRooms()).bookings.filter(b => b.room === 'BR1').length, 2);
+});
+
+test('a room can be booked again the same day after the previous guest checks out', () => {
+  const w = load();
+  w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00'));
+  w.ctx.saveJob(booking('bbbb2222', 'BR1', dayOffset(12), '15:00', dayOffset(14), '11:00'));
+  assert.strictEqual(plain(w.ctx.getRooms()).bookings.filter(b => b.room === 'BR1').length, 2);
+});
+
+test('a booking without times takes the whole first and last day', () => {
+  const w = load();
+  w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '', dayOffset(12), ''));
+  assert.throws(() => w.ctx.saveJob(booking('bbbb2222', 'BR1', dayOffset(12), '20:00', dayOffset(14), '11:00')), /ไม่ว่าง/);
+});
+
+test('editing a booking does not clash with itself', () => {
+  const w = load();
+  const job = roomJob(w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00')), 'BR1');
+  w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '12:00', dayOffset(13), '11:00', { jobId: job.jobId }));
+  assert.deepStrictEqual(plain(row(w, 'Jobs', job.jobId).slice(12, 15)), ['BR1', '12:00', '11:00']);
+});
+
+test('check-out must be after check-in', () => {
+  const w = load();
+  assert.throws(() => w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(10), '11:00')), /เวลาออก/);
+});
+
+test('a booking in a room that does not exist is refused', () => {
+  const w = load();
+  assert.throws(() => w.ctx.saveJob(booking('aaaa1111', 'BR9', dayOffset(3), '', dayOffset(4), '')), /ไม่พบห้อง/);
+});
+
+test('a closed room takes no new bookings, but a booking already there can still be edited', () => {
+  const w = load();
+  const job = roomJob(w.ctx.saveJob(booking('aaaa1111', 'LV', dayOffset(10), '14:00', dayOffset(12), '11:00')), 'LV');
+  w.ctx.saveRoom({ name: 'LV', open: false });
+  assert.throws(() => w.ctx.saveJob(booking('bbbb2222', 'LV', dayOffset(20), '14:00', dayOffset(22), '11:00')), /ปิด/);
+  w.ctx.saveJob(booking('aaaa1111', 'LV', dayOffset(10), '14:00', dayOffset(12), '11:00', { jobId: job.jobId, price: 99 }));
+  assert.strictEqual(row(w, 'Jobs', job.jobId)[6], 99);
+});
+
+test('a room cannot be booked during a closure, but can right after it ends', () => {
+  const w = load();
+  w.ctx.saveRoomClosure({ room: 'BR2', startDate: dayOffset(5), startTime: '08:00', endDate: dayOffset(7), endTime: '20:00', reason: 'repair' });
+  assert.throws(() => w.ctx.saveJob(booking('aaaa1111', 'BR2', dayOffset(6), '14:00', dayOffset(8), '11:00')), /ปิด[\s\S]*repair/);
+  w.ctx.saveJob(booking('aaaa1111', 'BR2', dayOffset(7), '21:00', dayOffset(8), '11:00'));
+  assert.ok(plain(w.ctx.getRooms()).bookings.some(b => b.room === 'BR2'));
+});
+
+test('a closure cannot cover an existing booking', () => {
+  const w = load();
+  w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00'));
+  assert.throws(() => w.ctx.saveRoomClosure({ room: 'BR1', startDate: dayOffset(11), endDate: dayOffset(11), reason: 'guests' }), /Mochi/);
+});
+
+test('closures are listed and can be edited and deleted', () => {
+  const w = load();
+  let d = plain(w.ctx.saveRoomClosure({ room: 'BR2', startDate: dayOffset(5), startTime: '08:00', endDate: dayOffset(7), endTime: '20:00', reason: 'repair' }).roomData);
+  const c = d.closures[0];
+  assert.deepStrictEqual([c.room, c.startDate, c.startTime, c.endDate, c.endTime, c.reason], ['BR2', dayOffset(5), '08:00', dayOffset(7), '20:00', 'repair']);
+  d = plain(w.ctx.saveRoomClosure(Object.assign({}, c, { reason: 'painting' })).roomData);
+  assert.deepStrictEqual(d.closures.map(x => x.reason), ['painting']);
+  d = plain(w.ctx.deleteRoomClosure(c.closureId).roomData);
+  assert.strictEqual(d.closures.length, 0);
+});
+
+test('rooms can be added (no duplicates) and switched closed and open', () => {
+  const w = load();
+  let d = plain(w.ctx.saveRoom({ name: 'BR3', isNew: true }).roomData);
+  assert.deepStrictEqual(d.rooms.map(r => r.name), ['BR1', 'BR2', 'LV', 'BR3']);
+  assert.throws(() => w.ctx.saveRoom({ name: 'br3', isNew: true }), /มีห้อง/);
+  d = plain(w.ctx.saveRoom({ name: 'BR3', open: false }).roomData);
+  assert.strictEqual(d.rooms.find(r => r.name === 'BR3').open, false);
+  d = plain(w.ctx.saveRoom({ name: 'BR3', open: true }).roomData);
+  assert.strictEqual(d.rooms.find(r => r.name === 'BR3').open, true);
+});
+
+test('a room with a current or upcoming booking cannot be deleted', () => {
+  const w = load();
+  w.ctx.saveJob(booking('aaaa1111', 'BR2', dayOffset(3), '14:00', dayOffset(5), '11:00'));
+  assert.throws(() => w.ctx.deleteRoom('BR2'), /Mochi/);
+  assert.ok(plain(w.ctx.getRooms()).rooms.some(r => r.name === 'BR2'));
+});
+
+test('deleting a room removes it and its closures; past bookings keep the room name', () => {
+  const w = load();
+  w.ctx.getRooms();
+  w.sheets.Jobs.rows.push(['job00009', 'aaaa1111', 'Boarding', 3, dayOffset(-20), dayOffset(-18), 90, '', '', '', '', '', 'LV', '14:00', '11:00']);
+  w.ctx.saveRoomClosure({ room: 'LV', startDate: dayOffset(30), endDate: dayOffset(31), reason: 'x' });
+  const d = plain(w.ctx.deleteRoom('LV').roomData);
+  assert.deepStrictEqual(d.rooms.map(r => r.name), ['BR1', 'BR2']);
+  assert.strictEqual(d.closures.length, 0);
+  assert.strictEqual(row(w, 'Jobs', 'job00009')[12], 'LV');
+});
+
+test('non-Boarding jobs never keep a room', () => {
+  const w = load();
+  w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(3), '10:00', dayOffset(3), '11:00', { serviceType: 'Dropin Visit' }));
+  const r = lastJobRow(w);
+  assert.deepStrictEqual([r[12], r[13], r[14]].map(v => v || ''), ['', '', '']);
+});
+
+test('regression: saving a job from an older app version (no room fields) keeps the stored room', () => {
+  const w = load();
+  const job = roomJob(w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00')), 'BR1');
+  w.ctx.saveJob({ jobId: job.jobId, petId: 'aaaa1111', serviceType: 'Boarding', startDate: dayOffset(10), endDate: dayOffset(12), price: 70 });
+  assert.deepStrictEqual(plain(row(w, 'Jobs', job.jobId).slice(12, 15)), ['BR1', '14:00', '11:00']);
+});
+
+test('times typed into the sheet by hand (time values) are read as HH:mm', () => {
+  const w = load();
+  const sheetTime = (h, m) => vm.runInContext('new Date(1899, 11, 30, ' + h + ', ' + m + ')', w.ctx); // a Date made inside Apps Script
+  w.sheets.Jobs.rows.push(['job00010', 'aaaa1111', 'Boarding', 2, dayOffset(40), dayOffset(41), 60, '', '', '', '', '', 'BR1',
+    sheetTime(9, 30), sheetTime(17, 0)]);
+  const b = plain(w.ctx.getRooms()).bookings.find(x => x.jobId === 'job00010');
+  assert.deepStrictEqual([b.startTime, b.endTime], ['09:30', '17:00']);
+});
+
+test('boarding jobs without a room are listed with an empty room so one can be assigned', () => {
+  const w = load();
+  w.sheets.Jobs.rows.push(['job00011', 'bbbb2222', 'Boarding', 3, dayOffset(-1), dayOffset(2), 60, '', '', '', '', '']);
+  const b = plain(w.ctx.getRooms()).bookings.find(x => x.jobId === 'job00011');
+  assert.strictEqual(b.room, '');
+});
+
+test('saveJob and deleteJob send back the updated room schedule', () => {
+  const w = load();
+  const res = w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00'));
+  assert.ok(plain(res.roomData).bookings.some(b => b.room === 'BR1'));
+  const job = roomJob(res, 'BR1');
+  const res2 = w.ctx.deleteJob(job.jobId, 'aaaa1111');
+  assert.ok(!plain(res2.roomData).bookings.some(b => b.jobId === job.jobId));
+});
+
+test('the app can call the room functions through the API', () => {
+  const w = load({ props: { API_KEY: 'k' } });
+  assert.strictEqual(api(w, 'getRooms', []).ok, true);
+  assert.strictEqual(api(w, 'saveRoom', [{ name: 'BR3', isNew: true }]).ok, true);
+  assert.strictEqual(api(w, 'saveRoomClosure', [{ room: 'BR3', startDate: dayOffset(3), endDate: dayOffset(3) }]).ok, true);
+  const c = api(w, 'getRooms', []).data.closures[0];
+  assert.strictEqual(api(w, 'deleteRoomClosure', [c.closureId]).ok, true);
+  assert.strictEqual(api(w, 'deleteRoom', ['BR3']).ok, true);
 });
 
 // ---------- runner ----------

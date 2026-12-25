@@ -17,7 +17,9 @@ const CONFIG = {
     PHOTOS: 'AnimalPhotos',
     CARE_LOG: 'PetCareLog',
     POKER: 'Poker',
-    POKER_RAKE: 'Poker_HouseRake'
+    POKER_RAKE: 'Poker_HouseRake',
+    ROOMS: 'Rooms',                 // ห้องรับ Boarding (BR1 / BR2 / LV) — สร้างให้อัตโนมัติครั้งแรก
+    ROOM_CLOSURES: 'RoomClosures'   // ช่วงวัน-เวลาที่ปิดห้อง (ซ่อม / มีแขก / ไม่อยู่)
   },
   CHIPS_PER_CAD: 100   // 100 Chips = C$1
 };
@@ -136,6 +138,17 @@ function fmtDate_(v) {
   return isNaN(d.getTime()) ? s : Utilities.formatDate(d, tz_(), 'yyyy-MM-dd');
 }
 
+// เวลาแบบ HH:mm — รับทั้งข้อความ "9:30" และค่าเวลาที่พิมพ์ลงชีตเอง (Sheets เก็บเป็น Date)
+function fmtTime_(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'HH:mm');
+  const m = String(v).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return '';
+  const h = parseInt(m[1], 10), min = parseInt(m[2], 10);
+  if (h > 23 || min > 59) return '';
+  return String(h).padStart(2, '0') + ':' + m[2];
+}
+
 function parseDate_(v) {
   if (!v) return null;
   const s = fmtDate_(v);
@@ -152,7 +165,7 @@ function parseDate_(v) {
 const CACHE_CHUNK_ = 25000;
 const DATA_TTL_ = 600;        // ข้อมูลชีต: 10 นาที (กดรีเฟรชเพื่อดึงใหม่ทันที)
 const MAP_TTL_ = 21600;       // รายชื่อไฟล์รูปใน Drive: 6 ชั่วโมง
-const DATA_KEYS_ = ['pets', 'products', 'summary', 'poker', 'photos'];
+const DATA_KEYS_ = ['pets', 'products', 'summary', 'poker', 'photos', 'rooms'];
 
 function cacheGetJson_(key) {
   try {
@@ -691,7 +704,7 @@ function getPetJobs(petId) {
   if (!sh) return [];
   const lastRow = sh.getLastRow();
   if (lastRow < 2) return [];
-  const values = sh.getRange(2, 1, lastRow - 1, 12).getValues();
+  const values = sh.getRange(2, 1, lastRow - 1, Math.min(15, sh.getMaxColumns())).getValues();
   const out = [];
   values.forEach((r, idx) => {
     if (petId && toText_(r[1]).toLowerCase() === String(petId).toLowerCase()) {
@@ -708,6 +721,9 @@ function getPetJobs(petId) {
         cost: toNumber_(r[9]),
         source: toText_(r[10]),
         note: toText_(r[11]),
+        room: toText_(r[12]),
+        checkInTime: fmtTime_(r[13]),
+        checkOutTime: fmtTime_(r[14]),
         netTotal: getJobNetTotal_(r)
       });
     }
@@ -728,6 +744,11 @@ function saveJob(data) {
   if (!data.startDate) throw new Error('กรุณาเลือกวันเริ่มงาน');
   const endDate = data.endDate || data.startDate;
   if (endDate < data.startDate) throw new Error('วันสิ้นสุดต้องไม่ก่อนวันเริ่มงาน');
+  const isBoarding = (data.serviceType || 'Dropin Visit') === 'Boarding';
+  // ห้อง: ไม่ส่งมา (หน้าเว็บรุ่นเก่า) = ไม่แตะห้องเดิม, '' = ไม่ระบุห้อง
+  const roomGiven = data.room !== undefined;
+  const room = isBoarding && roomGiven ? toText_(data.room) : '';
+  const inTime = room ? fmtTime_(data.checkInTime) : '', outTime = room ? fmtTime_(data.checkOutTime) : '';
   withLock_(() => {
     const ss = ss_();
     let sh = ss.getSheetByName(CONFIG.SHEETS.JOBS);
@@ -738,12 +759,22 @@ function saveJob(data) {
     const price = toNumber_(data.price), tip = toNumber_(data.tip), pickup = toNumber_(data.pickupPrice), cost = toNumber_(data.cost);
     const sessions = toNumber_(data.sessions);
     const foundRow = data.jobId ? findRowById_(sh, data.jobId, 1) : 0;
+    let stored = null;
     if (foundRow) {
       // กันงานย้ายไปอยู่กับสัตว์ตัวอื่นโดยไม่ตั้งใจ (เช่นสลับหน้าต่างสัตว์เร็วๆ ระหว่างโหลด)
       const ownerId = toText_(sh.getRange(foundRow, 2).getValue());
       if (ownerId && ownerId.toLowerCase() !== String(data.petId).toLowerCase()) {
         throw new Error('Job ' + data.jobId + ' เป็นของสัตว์ตัวอื่น — ปิดหน้าต่างแล้วเปิดสัตว์ตัวนั้นใหม่');
       }
+      const cur = sh.getRange(foundRow, 1, 1, Math.min(15, sh.getMaxColumns())).getValues()[0];
+      stored = { room: toText_(cur[12]), startDate: fmtDate_(cur[4]), startTime: fmtTime_(cur[13]), endDate: fmtDate_(cur[5]), endTime: fmtTime_(cur[14]) };
+    }
+    let roomName = room;
+    if (room) {
+      roomName = checkRoomBooking_(ss, sh, { jobId: foundRow ? data.jobId : '', petId: data.petId, room: room,
+        startDate: data.startDate, startTime: inTime, endDate: endDate, endTime: outTime }, stored);
+    }
+    if (foundRow) {
       // ไม่แตะคอลัมน์ Source (K) ของเดิม; Sessions (D) แก้เฉพาะเมื่อส่งมา
       sh.getRange(foundRow, 2, 1, 2).setValues([[data.petId, data.serviceType || 'Dropin Visit']]);
       if (sessions) sh.getRange(foundRow, 4).setValue(sessions);
@@ -753,10 +784,13 @@ function saveJob(data) {
       sh.appendRow([newId_(sh), data.petId, data.serviceType || 'Dropin Visit', sessions || inclusiveDays_(data.startDate, endDate),
         data.startDate, endDate, price, tip, pickup, cost, '', data.note || '']);
     }
+    const rowNum = foundRow || sh.getLastRow();
+    if (isBoarding && roomGiven) writeJobRoom_(sh, rowNum, [roomName, inTime, outTime]);
+    else if (!isBoarding && stored && (stored.room || stored.startTime || stored.endTime)) writeJobRoom_(sh, rowNum, ['', '', '']);
     SpreadsheetApp.flush();
     invalidate_();
   });
-  return { ok: true, jobs: getPetJobs(data.petId), pets: getPetSitterData() };
+  return { ok: true, jobs: getPetJobs(data.petId), pets: getPetSitterData(), roomData: getRooms() };
 }
 
 // ลบ Job (ต้องเป็นของสัตว์ตัวที่ส่งมา)
@@ -772,7 +806,272 @@ function deleteJob(jobId, petId) {
     SpreadsheetApp.flush();
     invalidate_();
   });
-  return { ok: true, jobs: getPetJobs(petId), pets: getPetSitterData() };
+  return { ok: true, jobs: getPetJobs(petId), pets: getPetSitterData(), roomData: getRooms() };
+}
+
+// ============================================================
+//  ห้องรับ Boarding: การจองห้อง = Job Boarding ที่ระบุห้อง (ชีต Jobs คอลัมน์ M–O)
+//  - ห้องหนึ่งรับได้ทีละบ้าน (สัตว์บ้านเดียวกัน = เจ้าของชื่อเดียวกัน อยู่ห้องเดียวกันได้)
+//  - ปิดห้องเป็นช่วงวัน-เวลาได้ (ชีต RoomClosures) และปิดรับจองทั้งห้องได้ (คอลัมน์ Open ของชีต Rooms)
+// ============================================================
+const JOB_ROOM_COL_ = 13;  // M
+const JOB_ROOM_HEADERS_ = ['Room', 'Check-in Time', 'Check-out Time'];
+const DEFAULT_ROOMS_ = ['BR1', 'BR2', 'LV'];
+
+function writeJobRoom_(sh, row, vals) {
+  const need = JOB_ROOM_COL_ + 2;
+  if (sh.getMaxColumns() < need) sh.insertColumnsAfter(sh.getMaxColumns(), need - sh.getMaxColumns());
+  const head = sh.getRange(1, JOB_ROOM_COL_, 1, 3);
+  if (!head.getValues()[0].some(v => toText_(v))) head.setValues([JOB_ROOM_HEADERS_]);
+  // เก็บเป็นข้อความ ไม่ให้ Sheets แปลง "14:00" เป็นค่าเวลา
+  sh.getRange(row, JOB_ROOM_COL_, 1, 3).setNumberFormat('@').setValues([vals]);
+}
+
+// ช่วงเวลาเป็นนาที (เทียบกันได้อย่างเดียว) — ไม่ใส่เวลา = เต็มวัน (เข้า 00:00 / ออก 24:00)
+function stayRange_(startDate, startTime, endDate, endTime) {
+  const a = parseDate_(startDate), b = parseDate_(endDate || startDate);
+  if (!a || !b) return null;
+  const mins = t => { const m = fmtTime_(t).match(/^(\d{2}):(\d{2})$/); return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null; };
+  const day = d => Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 60000);
+  const s = mins(startTime), e = mins(endTime);
+  return { start: day(a) + (s === null ? 0 : s), end: day(b) + (e === null ? 1440 : e) };
+}
+
+function overlaps_(x, y) { return !!(x && y && x.start < y.end && y.start < x.end); }
+
+function spanText_(x) {
+  const f = (d, t) => { const p = fmtDate_(d).split('-'); return (p.length === 3 ? parseInt(p[2], 10) + '/' + parseInt(p[1], 10) : String(d)) + (t ? ' ' + t : ''); };
+  return f(x.startDate, x.startTime) + ' – ' + f(x.endDate || x.startDate, x.endTime);
+}
+
+function petInfo_(ss) {
+  const sh = ss.getSheetByName(CONFIG.SHEETS.PETS) || ss.getSheetByName('Animals');
+  const map = {};
+  if (!sh || sh.getLastRow() < 2) return map;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().forEach(r => {
+    const id = toText_(r[0]);
+    if (id) map[id.toLowerCase()] = { name: toText_(r[1]), owner: toText_(r[4]) };
+  });
+  return map;
+}
+
+// บ้านเดียวกัน = เจ้าของชื่อเดียวกัน (ไม่มีชื่อเจ้าของ = นับเป็นบ้านของสัตว์ตัวนั้น)
+function householdKey_(pets, petId) {
+  const id = String(petId || '').toLowerCase();
+  const owner = ((pets[id] || {}).owner || '').trim().toLowerCase();
+  return owner ? 'owner:' + owner : 'pet:' + id;
+}
+
+function petLabel_(pets, petId) {
+  const p = pets[String(petId || '').toLowerCase()] || {};
+  return (p.name || petId) + (p.owner ? ' (' + p.owner + ')' : '');
+}
+
+function readBoardingJobs_(sh) {
+  if (!sh || sh.getLastRow() < 2) return [];
+  const out = [];
+  sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(15, sh.getMaxColumns())).getValues().forEach((r, i) => {
+    if (toText_(r[2]).toLowerCase() !== 'boarding') return;
+    const startDate = fmtDate_(r[4]);
+    if (!startDate) return;
+    out.push({ jobId: toText_(r[0]) || ('job-' + (i + 2)), petId: toText_(r[1]), room: toText_(r[12]),
+      startDate: startDate, startTime: fmtTime_(r[13]), endDate: fmtDate_(r[5]) || startDate, endTime: fmtTime_(r[14]) });
+  });
+  return out;
+}
+
+function roomsSheet_(ss, create) {
+  let sh = ss.getSheetByName(CONFIG.SHEETS.ROOMS);
+  if (!sh && create) {
+    sh = ss.insertSheet(CONFIG.SHEETS.ROOMS);
+    sh.appendRow(['Room', 'Open', 'Note']);
+    DEFAULT_ROOMS_.forEach(n => sh.appendRow([n, true, '']));
+  }
+  return sh;
+}
+
+function isOpen_(v) { return !(v === false || /^(false|no|closed|ปิด|0)$/i.test(String(v).trim())); }
+
+function readRooms_(ss, sh) {
+  sh = sh || roomsSheet_(ss, false);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const out = [];
+  sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues().forEach((r, i) => {
+    const name = toText_(r[0]);
+    if (name) out.push({ name: name, open: isOpen_(r[1]), note: toText_(r[2]), row: i + 2 });
+  });
+  return out;
+}
+
+function closuresSheet_(ss, create) {
+  let sh = ss.getSheetByName(CONFIG.SHEETS.ROOM_CLOSURES);
+  if (!sh && create) {
+    sh = ss.insertSheet(CONFIG.SHEETS.ROOM_CLOSURES);
+    sh.appendRow(['ClosureID', 'Room', 'Date From', 'Time From', 'Date To', 'Time To', 'Reason']);
+  }
+  return sh;
+}
+
+function readClosures_(ss, sh) {
+  sh = sh || closuresSheet_(ss, false);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const out = [];
+  sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues().forEach((r, i) => {
+    const startDate = fmtDate_(r[2]);
+    if (!toText_(r[0]) || !startDate) return;
+    out.push({ closureId: toText_(r[0]), room: toText_(r[1]), startDate: startDate, startTime: fmtTime_(r[3]),
+      endDate: fmtDate_(r[4]) || startDate, endTime: fmtTime_(r[5]), reason: toText_(r[6]), row: i + 2 });
+  });
+  return out;
+}
+
+function sameName_(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+
+// ตรวจก่อนจองห้อง (เรียกภายใน withLock_) — คืนชื่อห้องตามที่ตั้งไว้ในชีต Rooms
+function checkRoomBooking_(ss, jobsSh, b, stored) {
+  const r = readRooms_(ss, roomsSheet_(ss, true)).find(x => sameName_(x.name, b.room));
+  if (!r) throw new Error('ไม่พบห้อง ' + b.room + ' — เพิ่มห้องในหน้า "จัดการห้อง" ก่อน');
+  const range = stayRange_(b.startDate, b.startTime, b.endDate, b.endTime);
+  if (!range || range.end <= range.start) throw new Error('เวลาออกต้องหลังเวลาเข้า');
+  // แก้แค่ราคา/โน้ตของการจองเดิม (ห้องและเวลาเหมือนเดิม) ไม่ต้องตรวจซ้ำ
+  const unchanged = stored && sameName_(stored.room, r.name) && stored.startDate === b.startDate && stored.endDate === b.endDate &&
+    stored.startTime === b.startTime && stored.endTime === b.endTime;
+  if (unchanged) return r.name;
+  if (!r.open) throw new Error('ห้อง ' + r.name + ' ปิดรับจองอยู่ — เปิดห้องก่อน หรือเลือกห้องอื่น');
+  readClosures_(ss).forEach(c => {
+    if (sameName_(c.room, r.name) && overlaps_(range, stayRange_(c.startDate, c.startTime, c.endDate, c.endTime))) {
+      throw new Error('ห้อง ' + r.name + ' ปิด ' + spanText_(c) + (c.reason ? ' (' + c.reason + ')' : ''));
+    }
+  });
+  const pets = petInfo_(ss);
+  const mine = householdKey_(pets, b.petId);
+  readBoardingJobs_(jobsSh).forEach(o => {
+    if (!sameName_(o.room, r.name) || (b.jobId && sameName_(o.jobId, b.jobId))) return;
+    if (householdKey_(pets, o.petId) === mine) return;
+    if (overlaps_(range, stayRange_(o.startDate, o.startTime, o.endDate, o.endTime))) {
+      throw new Error('ห้อง ' + r.name + ' ไม่ว่าง: ' + petLabel_(pets, o.petId) + ' ' + spanText_(o));
+    }
+  });
+  return r.name;
+}
+
+function getRooms(force) {
+  return cached_('rooms', force, getRoomsData_);
+}
+
+function getRoomsData_() {
+  const ss = ss_();
+  let sh = roomsSheet_(ss, false);
+  if (!sh) sh = withLock_(() => roomsSheet_(ss, true));
+  const pets = petInfo_(ss);
+  return {
+    rooms: readRooms_(ss, sh).map(r => ({ name: r.name, open: r.open, note: r.note })),
+    closures: readClosures_(ss).map(c => { delete c.row; return c; }),
+    bookings: readBoardingJobs_(ss.getSheetByName(CONFIG.SHEETS.JOBS)).map(b => {
+      const p = pets[b.petId.toLowerCase()] || {};
+      b.petName = p.name || b.petId;
+      b.owner = p.owner || '';
+      return b;
+    })
+  };
+}
+
+// เพิ่มห้อง (isNew) หรือเปิด/ปิดรับจอง / แก้โน้ตของห้องเดิม
+function saveRoom(data) {
+  const name = toText_(data && data.name);
+  if (!name) throw new Error('กรุณาใส่ชื่อห้อง');
+  withLock_(() => {
+    const ss = ss_();
+    const sh = roomsSheet_(ss, true);
+    const ex = readRooms_(ss, sh).find(r => sameName_(r.name, name));
+    if (data.isNew) {
+      if (ex) throw new Error('มีห้อง ' + ex.name + ' อยู่แล้ว');
+      sh.appendRow([name, data.open !== false, toText_(data.note)]);
+    } else {
+      if (!ex) throw new Error('ไม่พบห้อง ' + name);
+      if (data.open !== undefined) sh.getRange(ex.row, 2).setValue(!!data.open);
+      if (data.note !== undefined) sh.getRange(ex.row, 3).setValue(toText_(data.note));
+    }
+    SpreadsheetApp.flush();
+    invalidate_();
+  });
+  return { ok: true, roomData: getRooms() };
+}
+
+// ลบห้อง: ต้องไม่มีการจองที่ยังไม่จบ — การจองที่ผ่านมาแล้วยังเก็บชื่อห้องไว้ในชีต Jobs ตามเดิม
+function deleteRoom(name) {
+  const target = toText_(name);
+  if (!target) throw new Error('ข้อมูลไม่ครบถ้วน');
+  withLock_(() => {
+    const ss = ss_();
+    const sh = roomsSheet_(ss, true);
+    const ex = readRooms_(ss, sh).find(r => sameName_(r.name, target));
+    if (!ex) throw new Error('ไม่พบห้อง ' + target);
+    const today = fmtDate_(new Date());
+    const busy = readBoardingJobs_(ss.getSheetByName(CONFIG.SHEETS.JOBS)).filter(b => sameName_(b.room, ex.name) && b.endDate >= today);
+    if (busy.length) {
+      throw new Error('ห้อง ' + ex.name + ' ยังมีการจอง: ' + petLabel_(petInfo_(ss), busy[0].petId) + ' ' + spanText_(busy[0]) +
+        (busy.length > 1 ? ' และอีก ' + (busy.length - 1) + ' รายการ' : '') + ' — ย้ายห้องหรือลบการจองก่อน');
+    }
+    sh.deleteRow(ex.row);
+    const csh = closuresSheet_(ss, false);
+    if (csh) {
+      readClosures_(ss, csh).filter(c => sameName_(c.room, ex.name)).map(c => c.row)
+        .sort((a, b) => b - a).forEach(r => csh.deleteRow(r));
+    }
+    SpreadsheetApp.flush();
+    invalidate_();
+  });
+  return { ok: true, roomData: getRooms() };
+}
+
+// ปิดห้องเป็นช่วงวัน-เวลา (เพิ่มใหม่ หรือแก้ด้วย closureId) — ห้ามทับการจองที่มีอยู่
+function saveRoomClosure(data) {
+  if (!data || !toText_(data.room)) throw new Error('กรุณาเลือกห้อง');
+  if (!data.startDate) throw new Error('กรุณาเลือกวันเริ่มปิดห้อง');
+  const startDate = fmtDate_(data.startDate), endDate = fmtDate_(data.endDate) || startDate;
+  const startTime = fmtTime_(data.startTime), endTime = fmtTime_(data.endTime);
+  const range = stayRange_(startDate, startTime, endDate, endTime);
+  if (!range || range.end <= range.start) throw new Error('เวลาสิ้นสุดต้องหลังเวลาเริ่ม');
+  withLock_(() => {
+    const ss = ss_();
+    const r = readRooms_(ss, roomsSheet_(ss, true)).find(x => sameName_(x.name, data.room));
+    if (!r) throw new Error('ไม่พบห้อง ' + data.room);
+    const clash = readBoardingJobs_(ss.getSheetByName(CONFIG.SHEETS.JOBS))
+      .find(b => sameName_(b.room, r.name) && overlaps_(range, stayRange_(b.startDate, b.startTime, b.endDate, b.endTime)));
+    if (clash) {
+      throw new Error('ห้อง ' + r.name + ' มีการจองช่วงนี้: ' + petLabel_(petInfo_(ss), clash.petId) + ' ' + spanText_(clash) + ' — ย้ายห้องหรือแก้วันก่อน');
+    }
+    const sh = closuresSheet_(ss, true);
+    let rowNum = data.closureId ? findRowById_(sh, data.closureId, 1) : 0;
+    if (data.closureId && !rowNum) throw new Error('ไม่พบช่วงปิดห้องนี้ (อาจถูกลบไปแล้ว)');
+    if (!rowNum) {
+      sh.appendRow([newId_(sh), r.name, startDate, '', endDate, '', toText_(data.reason)]);
+      rowNum = sh.getLastRow();
+    } else {
+      sh.getRange(rowNum, 2, 1, 2).setValues([[r.name, startDate]]);
+      sh.getRange(rowNum, 5).setValue(endDate);
+      sh.getRange(rowNum, 7).setValue(toText_(data.reason));
+    }
+    sh.getRange(rowNum, 4).setNumberFormat('@').setValue(startTime);
+    sh.getRange(rowNum, 6).setNumberFormat('@').setValue(endTime);
+    SpreadsheetApp.flush();
+    invalidate_();
+  });
+  return { ok: true, roomData: getRooms() };
+}
+
+function deleteRoomClosure(closureId) {
+  if (!closureId) throw new Error('ข้อมูลไม่ครบถ้วน');
+  withLock_(() => {
+    const sh = closuresSheet_(ss_(), false);
+    const row = sh ? findRowById_(sh, closureId, 1) : 0;
+    if (!row) throw new Error('ไม่พบช่วงปิดห้องนี้ (อาจถูกลบไปแล้ว)');
+    sh.deleteRow(row);
+    SpreadsheetApp.flush();
+    invalidate_();
+  });
+  return { ok: true, roomData: getRooms() };
 }
 
 function getProducts(force) {
@@ -1061,6 +1360,11 @@ const API_FUNCS_ = {
   saveJob: saveJob,
   deleteJob: deleteJob,
   deleteExtraPhoto: deleteExtraPhoto,
+  getRooms: getRooms,
+  saveRoom: saveRoom,
+  deleteRoom: deleteRoom,
+  saveRoomClosure: saveRoomClosure,
+  deleteRoomClosure: deleteRoomClosure,
   getProducts: getProducts,
   addProduct: addProduct,
   updateProduct: updateProduct,
