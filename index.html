@@ -1508,6 +1508,8 @@ function setRoomData(d) {
 }
 function loadRooms() {
   fetchData('getRooms', 'rooms', setRoomData, function(msg) {
+    // Code.gs รุ่นเก่ายังไม่รู้จักตารางห้อง
+    if (/ไม่รู้จักคำสั่ง/.test(msg)) msg = 'ต้องอัปเดต Code.gs ใน Apps Script ก่อน (วางโค้ดใหม่ แล้ว Deploy → Manage deployments → New version) จึงจะใช้ตารางห้องได้';
     if (!(roomData.rooms || []).length && petView === 'rooms') $('roomGrid').innerHTML = errorBox(msg);
   });
 }

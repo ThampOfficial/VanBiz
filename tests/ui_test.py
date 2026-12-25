@@ -118,6 +118,9 @@ FAKE_API = """
     if (!navigator.onLine) return Promise.reject(new TypeError('Failed to fetch'));
     var req = JSON.parse(opts.body);
     window.__calls.push(req);
+    if (f.errors && f.errors[req.action]) {
+      return Promise.resolve(new Response(JSON.stringify({ ok: false, error: f.errors[req.action] }), { status: 200 }));
+    }
     var a0 = req.args && req.args[0], data = null;
     switch (req.action) {
       case 'getPetSitterData': data = f.pets; break;
@@ -161,12 +164,12 @@ FAKE_API = """
 """
 
 
-def fake(delays=None, summary=None, pets=None):
-    return {'pets': pets or PETS, 'jobs': JOBS, 'photos': {'pa': ['https://lh3.googleusercontent.com/d/PHOTOA0000000000000000001']},
+def fake(delays=None, summary=None, pets=None, errors=None):
+    return {'errors': errors or {}, 'pets': pets or PETS, 'jobs': JOBS, 'photos': {'pa': ['https://lh3.googleusercontent.com/d/PHOTOA0000000000000000001']},
             'products': PRODUCTS, 'poker': POKER, 'summary': summary or SUMMARY, 'rooms': ROOMS, 'delays': delays or {}}
 
 
-def open_page(browser, delays=None, dialog='accept', summary=None, pets=None, image_cors=True):
+def open_page(browser, delays=None, dialog='accept', summary=None, pets=None, image_cors=True, server_errors=None):
     context = browser.new_context()
     page = context.new_page()
     errors, dialogs, requests = [], [], []
@@ -186,7 +189,7 @@ def open_page(browser, delays=None, dialog='accept', summary=None, pets=None, im
     context.route('https://lh3.googleusercontent.com/**', lambda r, *_: r.fulfill(
         body=PNG_1PX, content_type='image/png', headers={'Access-Control-Allow-Origin': '*' if image_cors else 'https://another-site.example'}))
     context.route('https://drive.google.com/**', lambda r, *_: r.abort())
-    page.add_init_script(FAKE_API.replace('__FAKE__', json.dumps(fake(delays, summary, pets))))
+    page.add_init_script(FAKE_API.replace('__FAKE__', json.dumps(fake(delays, summary, pets, server_errors))))
     page.goto(BASE)
     page.wait_for_selector('#petList >> text=Mochi')
     page.errors, page.dialogs, page.requests = errors, dialogs, requests
@@ -754,6 +757,14 @@ def a_room_can_be_closed_for_a_date_and_time_range(browser):
         ['BR1', day(5), '08:00', day(6), '20:00', 'GUESTS'], sent
     assert 'GUESTS' in page.inner_text('#closureList')
     assert page.locator('#roomGrid [data-room="BR1"] [data-closure="cl-new"]').count() == 1
+
+
+@test
+def the_room_page_says_apps_script_needs_updating_when_it_does_not_know_rooms_yet(browser):
+    page = open_page(browser, server_errors={'getRooms': 'ไม่รู้จักคำสั่ง: getRooms'})
+    page.click('#pview-rooms')
+    page.wait_for_selector('#roomGrid >> text=Code.gs')
+    assert 'Deploy' in page.inner_text('#roomGrid')
 
 
 @test
