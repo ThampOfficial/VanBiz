@@ -4,7 +4,7 @@
   "description": "VanBiz web app (GitHub Pages) — tools to build the stylesheet and run the tests",
   "scripts": {
     "build:css": "node scripts/build-css.js",
-    "test": "node tests/server.test.js && node tests/css.test.js && python3 tests/ui_test.py"
+    "test": "node tests/server.test.js && node tests/bot.test.js && node tests/css.test.js && python3 tests/ui_test.py"
   },
   "devDependencies": {
     "tailwindcss": "3.4.17"

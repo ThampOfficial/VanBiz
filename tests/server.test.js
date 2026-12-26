@@ -8,7 +8,10 @@ const vm = require('vm');
 const assert = require('assert');
 const crypto = require('crypto');
 
-const CODE = fs.readFileSync(process.env.CODE_PATH || path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
+// Apps Script loads every .gs file of the project into one global scope: Code.gs + Bot.gs (Tama Bot)
+const BOT_FILE = process.env.BOT_PATH || path.join(__dirname, '..', 'apps-script', 'Bot.gs');
+const CODE = fs.readFileSync(process.env.CODE_PATH || path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8') +
+  (fs.existsSync(BOT_FILE) ? '\n' + fs.readFileSync(BOT_FILE, 'utf8') : '');
 
 // ---------- Apps Script stand-ins ----------
 class Range {
@@ -116,6 +119,7 @@ function load(opts) {
   };
 
   const props = Object.assign({}, opts.props || {});
+  const net = { calls: [], handler: opts.fetch || null };   // UrlFetchApp: tests answer as LINE / Gemini
   const html = { calls: [] };
   const htmlOut = { setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } };
 
@@ -144,11 +148,12 @@ function load(opts) {
         : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'),
       getUuid: () => crypto.randomUUID(),
       base64Decode: s => s,
+      base64Encode: s => s,
       newBlob: (bytes, mime, name) => ({ name })
     },
     DriveApp: {
       Access: { ANYONE_WITH_LINK: 1 }, Permission: { VIEW: 1 },
-      getFileById: id => ({ setTrashed: v => { if (v) stats.trashed.push(id); } }),
+      getFileById: id => ({ setTrashed: v => { if (v) stats.trashed.push(id); }, setName: n => { stats.renamed = (stats.renamed || []).concat([[id, n]]); } }),
       getFolderById: id => {
         const files = folders[id] || (folders[id] = []);
         return {
@@ -166,6 +171,13 @@ function load(opts) {
         };
       }
     },
+    UrlFetchApp: {
+      fetch: (url, o) => {
+        net.calls.push({ url: url, opts: o || {} });
+        if (!net.handler) throw new Error('no network in tests');
+        return net.handler(url, o || {});
+      }
+    },
     HtmlService: {
       XFrameOptionsMode: { ALLOWALL: 1 },
       createHtmlOutputFromFile: f => { html.calls.push(f); return htmlOut; },
@@ -181,7 +193,7 @@ function load(opts) {
   return ctx;
   };
 
-  const w = { ctx: makeCtx(), sheets, stats, folders, props, html, cacheStore };
+  const w = { ctx: makeCtx(), sheets, stats, folders, props, html, cacheStore, net };
   // Apps Script starts every request with empty memory; only CacheService, sheets and Drive carry over.
   w.next = () => { w.ctx = makeCtx(); return w.ctx; };
   const C = w.ctx.__t.CONFIG;
@@ -790,6 +802,8 @@ test('an app ID that is not 8 hex characters is ignored (a new ID is made)', () 
 });
 
 // ---------- runner ----------
+// required by tests/bot.test.js: share the Apps Script stand-ins without running these tests
+if (require.main !== module) { module.exports = { load, ymd, dayOffset, plain, row, BOT_FILE }; return; }
 let failed = 0;
 for (const t of tests) {
   try { t.fn(); console.log('PASS  ' + t.name); }

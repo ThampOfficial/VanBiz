@@ -1437,6 +1437,7 @@ const API_FUNCS_ = {
 };
 
 function doPost(e) {
+  if (e && e.parameter && e.parameter.line !== undefined) return handleLineWebhook_(e);   // Tama Bot (LINE) — ดู Bot.gs
   let out;
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');

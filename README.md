@@ -16,6 +16,7 @@ Pet Sitter, Inventory & Poker Manager — หน้าเว็บบน GitHub 
 | `sw.js` | service worker: เก็บหน้าแอป/สไตล์/สคริปต์/รูปย่อไว้ในเครื่อง → เปิดเร็ว และเปิดได้ตอนไม่มีเน็ต |
 | `vendor/chart.umd.js` | Chart.js 4.4.1 (MIT) เก็บในเว็บเอง ไม่ต้องโหลดจาก CDN |
 | `apps-script/Code.gs` | ฝั่งเซิร์ฟเวอร์ใน Apps Script: อ่าน/เขียนชีต, อัปโหลดรูป, JSON API (`doPost`) |
+| `apps-script/Bot.gs` | **Tama Bot** (LINE) อยู่ใน Apps Script เดียวกัน ใช้ฟังก์ชันของ Code.gs บันทึกข้อมูล (ดู "Tama Bot" ด้านล่าง) |
 | `scripts/build-css.js`, `tailwind.config.js`, `tailwind.input.css`, `package.json` | เครื่องมือสร้าง `tailwind.css` (ไม่ได้ใช้ตอนเปิดแอป) |
 | `tests/` | เทสต์ทั้งหมด: `npm test` (ดูด้านล่าง) |
 
@@ -41,7 +42,27 @@ Pet Sitter, Inventory & Poker Manager — หน้าเว็บบน GitHub 
 - `AnimalPhotos_Images` — รูปเพิ่มเติม
 - `Products_Images` — รูปสินค้า
 
+## Tama Bot (LINE)
+
+บอทใน LINE OA ตัวเดิม ใช้ได้เฉพาะคนที่ลงทะเบียน (สูงสุด 2 คน) แชท 1:1 — ทุกครั้งก่อนบันทึก/แก้/ลบ จะขึ้นการ์ดให้กด ✅ บันทึก / ✏️ แก้ / ❌ ไม่ใช่ และพิมพ์ "ยกเลิกล่าสุด" เพื่อย้อนได้
+
+- **สินค้า:** "grill ขายแล้ว 50" (เจอหลายชิ้นขึ้นให้เลือกทั้งหมด · "ไม่ใช่" แล้วค้นต่อ) · เพิ่มของ (เช็กชื่อซ้ำก่อน, ส่งรูปได้) · ลงขาย · แก้ชื่อ/ทุน/รูป · ลบ · อะไรยังไม่ขาย / ค้างนาน · เก็บกวาด (ไล่ถามของที่น่าจะซ้ำหรือค้าง)
+- **Pet Sitter:** เพิ่มงาน (Boarding จองห้อง ตรวจห้องชนด้วยกฎเดียวกับแอป) · งานวันนี้/สัปดาห์นี้ · ข้อมูลดูแลสัตว์ · เพิ่ม/แก้สัตว์ (ฟอร์มทีละช่อง)
+- **โป๊กเกอร์:** "เอ 100 ได้ 150, บี 100 ได้ 50, rake 20" · ผลรายคน · **กำไร** เดือนนี้/ปีนี้ (สูตรเดียวกับหน้าภาพรวมกำไร)
+- **AI:** Gemini (แบบฟรี) แค่แปลข้อความที่พิมพ์เป็นคำสั่ง — ไม่ส่งข้อมูลจากชีตให้ Gemini และข้อความในฟอร์มสัตว์/คำตอบทีละช่องไม่ส่งให้ Gemini · ไม่มี key หรือ Gemini ล่ม = ใช้คำสั่งพื้นฐาน
+
+**ตั้งค่าครั้งแรก**
+1. วาง `Code.gs` และสร้างไฟล์ `Bot.gs` (+ → Script) ใน Apps Script แล้ว Deploy → New version (ดู "วิธี deploy")
+2. รันฟังก์ชัน `setupTamaBot` ใน editor ครั้งแรกจะขออนุญาต (เชื่อมต่อบริการภายนอก = LINE/Gemini) → Allow แล้วดู Execution log: รหัสลับ webhook และรหัสลงทะเบียน
+3. **Project Settings → Script properties** ใส่ `LINE_CHANNEL_TOKEN` (LINE Developers → channel ของ OA → Messaging API → Channel access token) และ `GEMINI_API_KEY` (aistudio.google.com → Get API key) — ห้ามใส่ในโค้ด
+4. LINE Developers → Messaging API → **Webhook URL** = `<ลิงก์ /exec>?line=<รหัสลับจากข้อ 2>` → เปิด **Use webhook** · LINE Official Account Manager → ปิด **Auto-reply messages**
+5. คุณและจิ๋วทักบอท พิมพ์ `ลงทะเบียน <รหัสจากข้อ 2>` · เปลี่ยนคนใช้ได้: รัน `resetTamaBotUsers` · ดูสถานะ: รัน `setupTamaBot`
+
 ## บันทึกการแก้ไข
+
+**2026-12-26 (Tama Bot ตัวใหม่)**
+- เพิ่ม `apps-script/Bot.gs`: Tama Bot ใน LINE OA เดิม (รายละเอียดด้านบน) · `doPost` ส่งคำขอที่มี `?line=` ให้บอท
+- เทสต์ใหม่ `tests/bot.test.js` (LINE และ Gemini จำลอง) ครอบคลุมเลือกชิ้นที่ถูก, ไม่ใช่แล้วค้นต่อ, กันของซ้ำ, ยกเลิกล่าสุด, ห้องชน, โป๊กเกอร์, กำไรตรงกับแอป, คนนอกใช้ไม่ได้, ยืนยันก่อนบันทึก, Gemini ไม่เห็นที่อยู่/รหัสประตู
 
 **2026-12-25 (บันทึกเร็วขึ้น)**
 - กดบันทึกแล้วหน้าจอเปลี่ยนทันที ไม่ต้องรอเซิร์ฟเวอร์ (Job, ลบ Job, สัตว์, สินค้า, ขายสินค้า, โป๊กเกอร์, ห้อง, ปิดห้อง) — ป้าย "⏳ กำลังบันทึก…" ด้านล่างบอกว่ายังส่งอยู่ แล้วขึ้น "✓ บันทึกแล้ว"
@@ -98,7 +119,7 @@ Pet Sitter, Inventory & Poker Manager — หน้าเว็บบน GitHub 
 ```
 npm install          # ครั้งแรกครั้งเดียว
 npm run build:css    # สร้าง tailwind.css ใหม่ และเปลี่ยน ?v= ใน index.html ให้มือถือโหลดไฟล์ใหม่
-npm test             # Code.gs + เช็กว่า tailwind.css ตรงกับ index.html + หน้าเว็บใน Chrome (ต้องมี Python Playwright)
+npm test             # Code.gs + Tama Bot + เช็กว่า tailwind.css ตรงกับ index.html + หน้าเว็บใน Chrome (ต้องมี Python Playwright)
 ```
 
 ## วิธี deploy
