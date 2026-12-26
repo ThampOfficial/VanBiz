@@ -116,7 +116,7 @@ function botHandleEvent_(ev) {
   if (isGroup && ev.type === 'join') return botReply_(ev.replyToken, [botHelp_()]);
   const uid = src.userId;
   const text = ev.type === 'message' && ev.message.type === 'text' ? String(ev.message.text || '').trim() : '';
-  const isReg = /^ลงทะเบียน\s/.test(text);
+  const isReg = botIsRegister_(text);
   // log สั้นๆ ไว้ไล่ปัญหา (ไม่เก็บข้อความ)
   console.log('line event ' + JSON.stringify({ type: ev.type, chat: src.type, sender: !!uid, msg: ev.message ? ev.message.type : '', known: !!(uid && botUser_(uid)), register: isReg }));
   if (!uid) {
@@ -154,14 +154,17 @@ function botRegister_(uid, ev, src) {
   const failKey = 'botfail_' + uid;
   const fails = Number(cache.get(failKey) || 0);
   const text = ev.type === 'message' && ev.message.type === 'text' ? String(ev.message.text || '').trim() : '';
-  const m = text.match(/^ลงทะเบียน\s+(\S+)$/i);
-  if (!m) return [botText_('บอทนี้ใช้ได้เฉพาะเจ้าของร้านเท่านั้นครับ')];
+  if (!botIsRegister_(text)) return [botText_('บอทนี้ใช้ได้เฉพาะเจ้าของร้านเท่านั้นครับ\nถ้าเป็นเจ้าของ พิมพ์: ลงทะเบียน ตามด้วยรหัส (รหัสอยู่ใน Apps Script → รัน setupTamaBot)')];
   if (fails >= 5) return [botText_('ลองผิดหลายครั้งเกินไป รอ 1 ชั่วโมงแล้วลองใหม่')];
   const p = PropertiesService.getScriptProperties();
-  const code = p.getProperty('BOT_REGISTER_CODE');
+  const code = String(p.getProperty('BOT_REGISTER_CODE') || '');
   return withLock_(() => {
     const users = botUsers_();
-    if (!code || m[1] !== code) { cache.put(failKey, String(fails + 1), 3600); return [botText_('รหัสลงทะเบียนไม่ถูกต้อง')]; }
+    // รหัสอยู่ตรงไหนของข้อความก็ได้ (มีช่องว่าง/ไม่มีช่องว่าง/ตัวพิมพ์ใหญ่)
+    if (!code || botClean_(text).toLowerCase().indexOf(code.toLowerCase()) === -1) {
+      cache.put(failKey, String(fails + 1), 3600);
+      return [botText_('รหัสลงทะเบียนไม่ถูกต้อง — พิมพ์ "ลงทะเบียน" ตามด้วยรหัส 8 ตัวจาก setupTamaBot')];
+    }
     if (users.length >= BOT_.MAX_USERS) return [botText_('บอทนี้มีผู้ใช้ครบ ' + BOT_.MAX_USERS + ' คนแล้ว')];
     const name = botProfileName_(uid, src);
     users.push({ id: uid, name: name });
@@ -169,6 +172,10 @@ function botRegister_(uid, ev, src) {
     return [botText_('ลงทะเบียนเรียบร้อย' + (name ? ' สวัสดีครับคุณ' + name : '') + ' 🐾'), botHelp_()];
   });
 }
+
+// ตัดตัวอักษรที่มองไม่เห็น (เช่น zero-width) ที่แป้นพิมพ์มือถือบางรุ่นแทรกมา
+function botClean_(text) { return String(text || '').replace(/[\u200B-\u200D\uFEFF\u00A0]/g, ' ').trim(); }
+function botIsRegister_(text) { return /ลงทะเบียน|register/i.test(botClean_(text)); }
 
 function botProfileName_(uid, src) {
   try {

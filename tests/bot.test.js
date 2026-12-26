@@ -420,6 +420,20 @@ test('registration: wrong code refused, right code works until 2 people are regi
   assert.strictEqual(JSON.parse(w.props.BOT_USERS).length, 2);
 });
 
+test('registration accepts the code without a space, in capitals, or with extra words', () => {
+  ['ลงทะเบียนreg12345', 'ลงทะเบียน REG12345', 'ลงทะเบียน\u200B reg12345 ครับ', 'register reg12345'].forEach(msg => {
+    const w = bot({ props: { BOT_USERS: '[]' } });
+    w.gsay(msg, JIW);
+    assert.ok(w.text().includes('ลงทะเบียนเรียบร้อย'), msg + ' → ' + w.text());
+  });
+});
+
+test('a stranger in a 1:1 chat is told how to register', () => {
+  const w = bot();
+  w.say('hello', STRANGER);
+  assert.ok(w.text().includes('เฉพาะเจ้าของ') && w.text().includes('ลงทะเบียน'), w.text());
+});
+
 test('too many wrong registration codes lock the person out', () => {
   const w = bot({ props: { BOT_USERS: '[]' } });
   for (let i = 0; i < 5; i++) w.say('ลงทะเบียน nope' + i, STRANGER);
