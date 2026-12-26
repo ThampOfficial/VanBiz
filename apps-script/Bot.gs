@@ -10,6 +10,9 @@
  *  รัน setupTamaBot() ใน editor ครั้งเดียว: สร้างรหัสลับของ webhook และรหัสลงทะเบียน แล้วดูใน Execution log
  *  Webhook URL ใน LINE Developers = <ลิงก์ /exec ของ VanBiz>?line=<LINE_WEBHOOK_SECRET>
  *
+ *  ใช้ได้ทั้งแชท 1:1 และกลุ่ม: ทำตามเฉพาะคนที่ลงทะเบียน คนอื่นในกลุ่มบอทเงียบ · ในกลุ่มข้อความที่ไม่ใช่คำสั่งบอทเงียบ
+ *  สถานะการคุยและ "ยกเลิกล่าสุด" เก็บต่อแชท (ในกลุ่ม ใครเปิดการ์ด อีกคนกดต่อได้)
+ *
  *  ความเป็นส่วนตัว: Gemini ได้รับเฉพาะข้อความที่ผู้ใช้พิมพ์ (ตอนไม่ได้อยู่ในฟอร์ม) กับวันที่วันนี้
  *  ไม่ส่งข้อมูลจากชีต (ที่อยู่ รหัสประตู lockbox ข้อมูลดูแล) ให้ Gemini เลย
  *  ข้อมูลสัตว์ที่อาจเป็นความลับ (เพิ่ม/แก้สัตว์) รับผ่านฟอร์มทีละช่อง ข้อความในฟอร์มไม่ส่งให้ Gemini
@@ -74,17 +77,28 @@ function botHandleEvent_(ev) {
     if (cache.get('botev_' + ev.webhookEventId)) return;
     cache.put('botev_' + ev.webhookEventId, '1', 3600);
   }
-  if (!ev.source || ev.source.type !== 'user' || !ev.replyToken) return;   // แชท 1:1 เท่านั้น
-  const uid = ev.source.userId;
-  if (!botUser_(uid)) return botReply_(ev.replyToken, botRegister_(uid, ev));
-  const st = botLoadState_(uid);
+  const src = ev.source || {};
+  const isGroup = src.type === 'group' || src.type === 'room';
+  if (!ev.replyToken || (!isGroup && src.type !== 'user')) return;
+  if (isGroup && ev.type === 'join') return botReply_(ev.replyToken, [botHelp_()]);
+  const uid = src.userId;
+  if (!uid) return;   // LINE ไม่บอกว่าใครพิมพ์ (เช่น LINE บนคอม) = ไม่รู้ว่าเป็นเจ้าของไหม → ไม่ทำอะไร
+  if (!botUser_(uid)) {
+    // ในกลุ่ม: คนที่ไม่ได้ลงทะเบียนพิมพ์อะไร บอทเงียบ (ยกเว้นคำสั่งลงทะเบียน)
+    if (isGroup && !(ev.type === 'message' && ev.message.type === 'text' && /^ลงทะเบียน\s/.test(String(ev.message.text || '').trim()))) return;
+    return botReply_(ev.replyToken, botRegister_(uid, ev, src));
+  }
+  // สถานะการคุยเก็บต่อแชท: ในกลุ่ม การ์ดที่ใครเปิด อีกคนกดบันทึกต่อได้
+  const chat = src.groupId || src.roomId || uid;
+  const st = botLoadState_(chat);
+  st.isGroup = isGroup;
   let out = null;
-  if (ev.type === 'postback') out = botPostback_(uid, st, botQuery_(ev.postback.data));
-  else if (ev.type === 'message' && ev.message.type === 'text') out = botOnText_(uid, st, String(ev.message.text || '').trim());
-  else if (ev.type === 'message' && ev.message.type === 'image') out = botOnImage_(uid, st, ev.message.id);
+  if (ev.type === 'postback') out = botPostback_(chat, st, botQuery_(ev.postback.data));
+  else if (ev.type === 'message' && ev.message.type === 'text') out = botOnText_(chat, st, String(ev.message.text || '').trim());
+  else if (ev.type === 'message' && ev.message.type === 'image') out = botOnImage_(chat, st, ev.message.id);
   else if (ev.type === 'follow') out = botHelp_();
+  botSaveState_(chat, st);
   if (!out) return;
-  botSaveState_(uid, st);
   botReply_(ev.replyToken, [].concat(out).slice(0, 5));
 }
 
@@ -94,7 +108,7 @@ function botUsers_() {
 }
 function botUser_(uid) { return botUsers_().find(u => u.id === uid) || null; }
 
-function botRegister_(uid, ev) {
+function botRegister_(uid, ev, src) {
   const cache = CacheService.getScriptCache();
   const failKey = 'botfail_' + uid;
   const fails = Number(cache.get(failKey) || 0);
@@ -108,16 +122,18 @@ function botRegister_(uid, ev) {
     const users = botUsers_();
     if (!code || m[1] !== code) { cache.put(failKey, String(fails + 1), 3600); return [botText_('รหัสลงทะเบียนไม่ถูกต้อง')]; }
     if (users.length >= BOT_.MAX_USERS) return [botText_('บอทนี้มีผู้ใช้ครบ ' + BOT_.MAX_USERS + ' คนแล้ว')];
-    const name = botProfileName_(uid);
+    const name = botProfileName_(uid, src);
     users.push({ id: uid, name: name });
     p.setProperty('BOT_USERS', JSON.stringify(users));
     return [botText_('ลงทะเบียนเรียบร้อย' + (name ? ' สวัสดีครับคุณ' + name : '') + ' 🐾'), botHelp_()];
   });
 }
 
-function botProfileName_(uid) {
+function botProfileName_(uid, src) {
   try {
-    const res = botLineCall_('get', 'https://api.line.me/v2/bot/profile/' + encodeURIComponent(uid));
+    const base = src && src.groupId ? 'https://api.line.me/v2/bot/group/' + encodeURIComponent(src.groupId) + '/member/'
+      : src && src.roomId ? 'https://api.line.me/v2/bot/room/' + encodeURIComponent(src.roomId) + '/member/' : 'https://api.line.me/v2/bot/profile/';
+    const res = botLineCall_('get', base + encodeURIComponent(uid));
     return res && res.displayName ? String(res.displayName) : '';
   } catch (e) { return ''; }
 }
@@ -136,7 +152,7 @@ function botGetUndo_(uid) { try { return JSON.parse(CacheService.getScriptCache(
 function botOnText_(uid, st, text) {
   if (!text) return null;
   if (/^(ยกเลิกล่าสุด|ย้อนกลับ|undo)$/i.test(text)) return botUndo_(uid, st);
-  if (/^(ยกเลิก|cancel|หยุด|พอแล้ว)$/i.test(text)) { const had = !!st.mode; botClear_(st); delete st.cleanup; delete st.photo; return botText_(had ? 'ยกเลิกแล้วครับ' : 'ตอนนี้ไม่มีอะไรค้างอยู่ครับ'); }
+  if (/^(ยกเลิก|cancel|หยุด|พอแล้ว)$/i.test(text)) { const had = !!st.mode; botClear_(st); delete st.cleanup; delete st.photo; return had ? botText_('ยกเลิกแล้วครับ') : (st.isGroup ? null : botText_('ตอนนี้ไม่มีอะไรค้างอยู่ครับ')); }
   if (/^(help|ช่วยด้วย|ช่วย|เมนู|\?|วิธีใช้)$/i.test(text)) return botHelp_();
 
   // ระหว่างทำอะไรค้างอยู่: ข้อความเป็นคำตอบของขั้นนั้น (ไม่ส่งให้ Gemini)
@@ -253,7 +269,7 @@ function botGemini_(text, key) {
     '- income {period: this_month|last_month|this_year|all} รายได้/กำไรรวม',
     '- poker_add {date, rows: [{player, buyin, cashedOut}], rake} ผลโป๊กเกอร์ทั้งวง เช่น "เอ 100 ได้ 150, บี 100 ได้ 50, rake 20"',
     '- poker_stats {player, period} ถามผลโป๊กเกอร์',
-    '- help {} ถามวิธีใช้ · unknown {} ไม่เข้าใจ',
+    '- help {} ถามวิธีใช้ · unknown {} ไม่เข้าใจ หรือเป็นการคุยกันทั่วไป ไม่ได้สั่งงาน (เช่น "กินข้าวยัง" "555")',
     'ตอบเป็น JSON เช่น {"intent":"product_sold","query":"grill","price":50}',
     'ข้อความ: ' + text
   ].join('\n');
@@ -308,6 +324,7 @@ function botRun_(uid, st, it) {
     case 'help': botClear_(st); return botHelp_();
   }
   botClear_(st);
+  if (st.isGroup) return null;   // ในกลุ่ม: ไม่ใช่คำสั่ง (คุยกันเอง) → เงียบ
   return botText_('ยังไม่เข้าใจครับ 🙏 ลองพิมพ์ เช่น\n• grill ขายแล้ว 50\n• เพิ่มของ โต๊ะไม้ ทุน 10\n• งานวันนี้\n• กำไรเดือนนี้\nหรือพิมพ์ "เมนู"');
 }
 

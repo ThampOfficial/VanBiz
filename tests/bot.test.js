@@ -23,7 +23,7 @@ function bot(opts) {
   const replies = [];
   const w = load({ props: props, fetch: (url, o) => {
     if (url.indexOf('https://api.line.me/v2/bot/message/reply') === 0) { replies.push(JSON.parse(o.payload)); return res(200, '{}'); }
-    if (url.indexOf('https://api.line.me/v2/bot/profile/') === 0) return res(200, JSON.stringify({ displayName: 'New Person' }));
+    if (url.indexOf('https://api.line.me/v2/bot/profile/') === 0 || url.indexOf('/member/') !== -1) return res(200, JSON.stringify({ displayName: 'New Person' }));
     if (url.indexOf('https://api-data.line.me/') === 0) return res(200, '');
     if (url.indexOf('https://generativelanguage.googleapis.com/') === 0) {
       const prompt = JSON.parse(o.payload).contents[0].parts[0].text;
@@ -35,8 +35,9 @@ function bot(opts) {
     throw new Error('unexpected fetch ' + url);
   } });
   let seq = 0;
-  const send = (ev, uid) => {
-    ev.source = { type: 'user', userId: uid || OWNER };
+  const send = (ev, uid, group) => {
+    ev.source = group ? { type: 'group', groupId: group } : { type: 'user', userId: uid || OWNER };
+    if (group && uid !== null) ev.source.userId = uid || OWNER;
     ev.replyToken = 'rt' + (++seq);
     ev.webhookEventId = ev.webhookEventId || 'ev' + seq;
     const before = replies.length;
@@ -52,7 +53,15 @@ function bot(opts) {
   w.say = (text, uid) => send({ type: 'message', message: { type: 'text', id: 'm' + seq, text: text } }, uid);
   w.tapData = (data, uid) => send({ type: 'postback', postback: { data: data } }, uid);
   w.photo = uid => send({ type: 'message', message: { type: 'image', id: 'img' + seq } }, uid);
-  w.raw = (ev, uid) => send(ev, uid);
+  w.raw = (ev, uid, group) => send(ev, uid, group);
+  // in the LINE group "GROUP1"
+  w.gsay = (text, uid) => send({ type: 'message', message: { type: 'text', id: 'm' + seq, text: text } }, uid, 'GROUP1');
+  w.gtapData = (data, uid) => send({ type: 'postback', postback: { data: data } }, uid, 'GROUP1');
+  w.gtap = (label, uid) => {
+    const b = buttons(w.last).filter(x => x.label === label);
+    assert.ok(b.length, 'no button "' + label + '" in: ' + JSON.stringify(buttons(w.last).map(x => x.label)));
+    return w.gtapData(b[0].data, uid);
+  };
   // press a button (quick reply or card button) from the last reply by its label
   w.tap = (label, uid) => {
     const b = buttons(w.last).filter(x => x.label === label);
@@ -619,6 +628,79 @@ test('"ยกเลิก" clears what was waiting so a later "ใช่" does n
   w.say('ยกเลิก');
   w.say('ใช่');
   assert.strictEqual(product(w, 'gril0002')[8], '');
+});
+
+// ---------- group chat ----------
+test('group: a command works and the other person can press save on the same card', () => {
+  const w = bot(); grills(w);
+  w.g.map['grill sold 50'] = { intent: 'product_sold', query: 'grill', price: 50 };
+  w.gsay('grill sold 50', OWNER);
+  const pick = buttons(w.last).find(b => b.label === 'เลือกชิ้นนี้' && b.data.includes('gril0002'));
+  w.gtapData(pick.data, JIW);
+  w.gtap('✅ บันทึก', JIW);
+  assert.strictEqual(product(w, 'gril0002')[8], 50);
+  assert.strictEqual(product(w, 'gril0001')[8], '');
+});
+
+test('group: "ใช่" typed by the other person confirms', () => {
+  const w = bot(); grills(w);
+  w.g.map['indoor sold 40'] = { intent: 'product_sold', query: 'indoor', price: 40 };
+  w.gsay('indoor sold 40', JIW);
+  w.gsay('ใช่', OWNER);
+  assert.strictEqual(product(w, 'gril0002')[8], 40);
+});
+
+test('group: casual chat gets no reply', () => {
+  const w = bot();
+  w.g.map['กินข้าวยัง'] = { intent: 'unknown' };
+  const n = w.replies.length;
+  w.gsay('กินข้าวยัง', JIW);
+  w.gsay('ยกเลิก', JIW);
+  assert.strictEqual(w.replies.length, n);
+});
+
+test('group: someone not registered gets silence and changes nothing', () => {
+  const w = bot(); grills(w);
+  w.g.map['indoor sold 40'] = { intent: 'product_sold', query: 'indoor', price: 40 };
+  const n = w.replies.length;
+  w.gsay('indoor sold 40', STRANGER);
+  assert.strictEqual(w.replies.length, n, 'no "owner only" message spam in the group');
+  assert.strictEqual(w.g.prompts.length, 0);
+  w.gsay('indoor sold 40', OWNER);
+  const ok = buttons(w.last).find(b => b.label === '✅ บันทึก');
+  w.gtapData(ok.data, STRANGER);
+  assert.strictEqual(product(w, 'gril0002')[8], '');
+});
+
+test('group: a message without a sender ID is ignored', () => {
+  const w = bot(); grills(w);
+  w.g.map['indoor sold 40'] = { intent: 'product_sold', query: 'indoor', price: 40 };
+  const n = w.replies.length;
+  w.gsay('indoor sold 40', null);
+  assert.strictEqual(w.replies.length, n);
+});
+
+test('group: registering in the group works', () => {
+  const w = bot({ props: { BOT_USERS: JSON.stringify([{ id: OWNER, name: 'Owner' }]) } });
+  w.gsay('ลงทะเบียน reg12345', JIW);
+  assert.ok(w.text().includes('ลงทะเบียนเรียบร้อย'), w.text());
+  assert.ok(w.net.calls.some(c => c.url.indexOf('/v2/bot/group/GROUP1/member/') !== -1), 'name comes from the group member API');
+});
+
+test('group: the bot says hello with the help when added to a group', () => {
+  const w = bot();
+  w.raw({ type: 'join' }, null, 'GROUP1');
+  assert.ok(w.text().includes('Tama Bot ทำอะไรได้บ้าง'), w.text());
+});
+
+test('group and 1:1 chats keep separate pending cards', () => {
+  const w = bot(); grills(w);
+  w.g.map['indoor sold 40'] = { intent: 'product_sold', query: 'indoor', price: 40 };
+  w.gsay('indoor sold 40', OWNER);
+  w.say('ใช่', OWNER);   // in the 1:1 chat nothing is waiting
+  assert.strictEqual(product(w, 'gril0002')[8], '');
+  w.gsay('ใช่', OWNER);
+  assert.strictEqual(product(w, 'gril0002')[8], 40);
 });
 
 // ---------- runner ----------
