@@ -41,6 +41,39 @@ function setupTamaBot() {
     ' · GEMINI_API_KEY: ' + (p.getProperty('GEMINI_API_KEY') ? 'ใส่แล้ว' : 'ยังไม่ใส่ (ใช้คำสั่งพื้นฐาน)'));
 }
 
+// ช่องว่าง/ขึ้นบรรทัดที่ติดมาตอนวาง token ทำให้ LINE ปฏิเสธ (401) — ตัดทิ้ง
+function botLineToken_() { return String(PropertiesService.getScriptProperties().getProperty('LINE_CHANNEL_TOKEN') || '').replace(/\s+/g, ''); }
+
+// ตรวจการตั้งค่ากับ LINE และ Gemini จริง (ไม่แสดงค่า token/key) — รันใน editor แล้วดู Execution log
+function checkTamaBot() {
+  const p = PropertiesService.getScriptProperties();
+  const raw = String(p.getProperty('LINE_CHANNEL_TOKEN') || '');
+  Logger.log('LINE token: ยาว ' + raw.length + ' ตัว' + (raw !== raw.trim() || /\s/.test(raw) ? ' (มีช่องว่าง/ขึ้นบรรทัดปน — บอทตัดให้แล้ว)' : '') +
+    (raw.replace(/\s+/g, '').length < 100 ? ' ⚠️ สั้นเกินไป: Channel access token ปกติยาวราว 170 ตัว (Channel secret ยาว 32 ตัว — อาจวางผิดช่อง)' : ''));
+  const call = (method, url, payload) => {
+    const o = { method: method, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + botLineToken_() } };
+    if (payload) { o.contentType = 'application/json'; o.payload = JSON.stringify(payload); }
+    const r = UrlFetchApp.fetch(url, o);
+    let body = {};
+    try { body = JSON.parse(r.getContentText() || '{}'); } catch (e) {}
+    return { code: r.getResponseCode(), body: body };
+  };
+  const info = call('get', 'https://api.line.me/v2/bot/info');
+  Logger.log(info.code === 200 ? '✅ LINE token ใช้ได้: บอท "' + info.body.displayName + '" (' + info.body.basicId + ')' : '❌ LINE token ใช้ไม่ได้ (' + info.code + '): ' + (info.body.message || ''));
+  if (info.code === 200) {
+    const ep = call('get', 'https://api.line.me/v2/bot/channel/webhook/endpoint');
+    const secret = p.getProperty('LINE_WEBHOOK_SECRET') || '';
+    Logger.log('Webhook ใน LINE: ' + (ep.body.active ? 'เปิดใช้' : '❌ ปิดอยู่') + ' · ' + (String(ep.body.endpoint || '').indexOf('line=' + secret) !== -1 ? 'ลิงก์ถูกต้อง (มีรหัสลับ)' : '❌ ลิงก์ไม่ใช่ของบอทนี้'));
+    const test = call('post', 'https://api.line.me/v2/bot/channel/webhook/test', {});
+    Logger.log('ทดสอบส่ง webhook จาก LINE: ' + (test.body.success ? '✅ สำเร็จ' : 'ไม่สำเร็จ') + ' (status ' + test.body.statusCode + (test.body.reason ? ', ' + test.body.reason : '') + ') — Apps Script มักตอบ 302 ซึ่งยังใช้งานได้');
+  }
+  const key = String(p.getProperty('GEMINI_API_KEY') || '').trim();
+  if (key) {
+    const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { muteHttpExceptions: true, headers: { 'x-goog-api-key': key } });
+    Logger.log(r.getResponseCode() === 200 ? '✅ Gemini key ใช้ได้' : '❌ Gemini key ใช้ไม่ได้ (' + r.getResponseCode() + ')');
+  } else Logger.log('Gemini key: ยังไม่ใส่');
+}
+
 // ล้างรายชื่อผู้ใช้ทั้งหมด แล้วสร้างรหัสลงทะเบียนใหม่ (ใช้เมื่อต้องการเปลี่ยนคนที่ใช้บอทได้)
 function resetTamaBotUsers() {
   const p = PropertiesService.getScriptProperties();
@@ -243,7 +276,7 @@ const BOT_INTENTS_ = ['product_sold', 'product_add', 'product_listed', 'product_
   'cleanup', 'job_add', 'jobs_view', 'pet_info', 'pet_add', 'pet_edit', 'income', 'poker_add', 'poker_stats', 'help', 'unknown'];
 
 function botParse_(text) {
-  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  const key = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
   if (key) {
     try {
       const it = botGemini_(text, key);
@@ -1113,7 +1146,7 @@ function botHelp_() {
 
 // ---------- LINE API ----------
 function botLineCall_(method, url, payload) {
-  const token = PropertiesService.getScriptProperties().getProperty('LINE_CHANNEL_TOKEN');
+  const token = botLineToken_();
   if (!token) throw new Error('ยังไม่ได้ใส่ LINE_CHANNEL_TOKEN ใน Script Properties');
   const opt = { method: method, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } };
   if (payload) { opt.contentType = 'application/json'; opt.payload = JSON.stringify(payload); }
@@ -1130,7 +1163,7 @@ function botReply_(replyToken, messages) {
 }
 
 function botLineContent_(messageId) {
-  const token = PropertiesService.getScriptProperties().getProperty('LINE_CHANNEL_TOKEN');
+  const token = botLineToken_();
   const res = UrlFetchApp.fetch('https://api-data.line.me/v2/bot/message/' + encodeURIComponent(messageId) + '/content',
     { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } });
   if (res.getResponseCode() !== 200) throw new Error('โหลดรูปจาก LINE ไม่ได้ (' + res.getResponseCode() + ')');

@@ -553,6 +553,14 @@ test('no secrets in the bot code: tokens and keys only come from Script Properti
   assert.strictEqual(gem.opts.headers['x-goog-api-key'], 'gem-key');
 });
 
+test('a token pasted with spaces or a line break still works', () => {
+  const w = bot({ props: { LINE_CHANNEL_TOKEN: '  line-\ntoken \n' } });
+  w.g.map['งานวันนี้'] = { intent: 'jobs_view', range: 'today' };
+  w.say('งานวันนี้');
+  const reply = w.net.calls.find(c => c.url.indexOf('/message/reply') !== -1);
+  assert.strictEqual(reply.opts.headers.Authorization, 'Bearer line-token');
+});
+
 // ---------- fallback, photos, cleanup, reports ----------
 test('without Gemini the basic commands still work', () => {
   const w = bot({ props: { GEMINI_API_KEY: '' } }); grills(w);
