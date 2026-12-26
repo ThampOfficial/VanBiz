@@ -129,6 +129,7 @@ function botHandleEvent_(ev) {
     if (isGroup && !isReg) return;
     return botReply_(ev.replyToken, botRegister_(uid, ev, src));
   }
+  if (isReg) return botReply_(ev.replyToken, [botText_('ลงทะเบียนไว้แล้วครับ ✅ สั่งงานได้เลย (พิมพ์ "เมนู" เพื่อดูวิธีใช้)')]);
   // สถานะการคุยเก็บต่อแชท: ในกลุ่ม การ์ดที่ใครเปิด อีกคนกดบันทึกต่อได้
   const chat = src.groupId || src.roomId || uid;
   const st = botLoadState_(chat);

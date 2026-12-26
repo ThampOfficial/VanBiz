@@ -716,6 +716,13 @@ test('group: registering in the group works', () => {
   assert.ok(w.net.calls.some(c => c.url.indexOf('/v2/bot/group/GROUP1/member/') !== -1), 'name comes from the group member API');
 });
 
+test('group: someone already registered typing the register command gets a reply, not silence', () => {
+  const w = bot();
+  w.gsay('ลงทะเบียน reg12345', OWNER);
+  assert.ok(w.text().includes('ลงทะเบียนไว้แล้ว'), w.text());
+  assert.strictEqual(w.g.prompts.length, 0);
+});
+
 test('group: the bot says hello with the help when added to a group', () => {
   const w = bot();
   w.raw({ type: 'join' }, null, 'GROUP1');
