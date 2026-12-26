@@ -58,7 +58,7 @@ function botRandom_(n) {
 // ---------- webhook (เรียกจาก doPost เมื่อลิงก์มี ?line=) ----------
 function handleLineWebhook_(e) {
   const secret = PropertiesService.getScriptProperties().getProperty('LINE_WEBHOOK_SECRET');
-  if (!secret || String(e.parameter.line) !== secret) return ContentService.createTextOutput('forbidden');
+  if (!secret || String(e.parameter.line) !== secret) { console.warn('line webhook: wrong secret'); return ContentService.createTextOutput('forbidden'); }
   let body = {};
   try { body = JSON.parse((e.postData && e.postData.contents) || '{}'); } catch (err) { return ContentService.createTextOutput('bad request'); }
   (body.events || []).forEach(ev => {
@@ -82,10 +82,18 @@ function botHandleEvent_(ev) {
   if (!ev.replyToken || (!isGroup && src.type !== 'user')) return;
   if (isGroup && ev.type === 'join') return botReply_(ev.replyToken, [botHelp_()]);
   const uid = src.userId;
-  if (!uid) return;   // LINE ไม่บอกว่าใครพิมพ์ (เช่น LINE บนคอม) = ไม่รู้ว่าเป็นเจ้าของไหม → ไม่ทำอะไร
+  const text = ev.type === 'message' && ev.message.type === 'text' ? String(ev.message.text || '').trim() : '';
+  const isReg = /^ลงทะเบียน\s/.test(text);
+  // log สั้นๆ ไว้ไล่ปัญหา (ไม่เก็บข้อความ)
+  console.log('line event ' + JSON.stringify({ type: ev.type, chat: src.type, sender: !!uid, msg: ev.message ? ev.message.type : '', known: !!(uid && botUser_(uid)), register: isReg }));
+  if (!uid) {
+    // LINE ไม่บอกว่าใครพิมพ์ (เช่น LINE บนคอม) = ไม่รู้ว่าเป็นเจ้าของไหม → ไม่ทำตาม แต่บอกวิธีแก้ถ้าเป็นคำสั่งลงทะเบียน
+    if (isReg) botReply_(ev.replyToken, [botText_('LINE ไม่ได้บอกบอทว่าใครพิมพ์ข้อความนี้ (มักเกิดกับ LINE บนคอม) — พิมพ์ลงทะเบียนจาก LINE บนมือถือแทนครับ')]);
+    return;
+  }
   if (!botUser_(uid)) {
     // ในกลุ่ม: คนที่ไม่ได้ลงทะเบียนพิมพ์อะไร บอทเงียบ (ยกเว้นคำสั่งลงทะเบียน)
-    if (isGroup && !(ev.type === 'message' && ev.message.type === 'text' && /^ลงทะเบียน\s/.test(String(ev.message.text || '').trim()))) return;
+    if (isGroup && !isReg) return;
     return botReply_(ev.replyToken, botRegister_(uid, ev, src));
   }
   // สถานะการคุยเก็บต่อแชท: ในกลุ่ม การ์ดที่ใครเปิด อีกคนกดบันทึกต่อได้

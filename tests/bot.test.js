@@ -680,6 +680,13 @@ test('group: a message without a sender ID is ignored', () => {
   assert.strictEqual(w.replies.length, n);
 });
 
+test('group: registering without a sender ID (LINE on a computer) explains to use the phone', () => {
+  const w = bot({ props: { BOT_USERS: '[]' } });
+  w.gsay('ลงทะเบียน reg12345', null);
+  assert.ok(w.text().includes('มือถือ'), w.text());
+  assert.strictEqual(JSON.parse(w.props.BOT_USERS).length, 0);
+});
+
 test('group: registering in the group works', () => {
   const w = bot({ props: { BOT_USERS: JSON.stringify([{ id: OWNER, name: 'Owner' }]) } });
   w.gsay('ลงทะเบียน reg12345', JIW);

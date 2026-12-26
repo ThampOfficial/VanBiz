@@ -125,7 +125,7 @@ function load(opts) {
 
   const makeCtx = () => {
   const ctx = {
-    console: { log() {}, error() {} },
+    console: { log() {}, warn() {}, error() {} },
     Logger: { log() {} },
     Session: { getScriptTimeZone: () => 'America/Vancouver' },
     SpreadsheetApp: {
