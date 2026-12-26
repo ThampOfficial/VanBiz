@@ -118,6 +118,7 @@ FAKE_API = """
     if (!navigator.onLine) return Promise.reject(new TypeError('Failed to fetch'));
     var req = JSON.parse(opts.body);
     window.__calls.push(req);
+    if (f.netFail && f.netFail[req.action] > 0) { f.netFail[req.action]--; return Promise.reject(new TypeError('Failed to fetch')); }
     if (f.errors && f.errors[req.action]) {
       return Promise.resolve(new Response(JSON.stringify({ ok: false, error: f.errors[req.action] }), { status: 200 }));
     }
@@ -129,7 +130,31 @@ FAKE_API = """
       case 'getProducts': data = f.products; break;
       case 'getRevenueSummary': data = f.summary; break;
       case 'getPokerData': data = f.poker; break;
-      case 'saveJob': data = { ok: true, jobs: f.jobs[a0.petId] || [], pets: f.pets, roomData: f.rooms }; break;
+      case 'saveJob':
+        var jid = a0.jobId || a0.newId || ('jn' + Math.random().toString(16).slice(2, 8));
+        var nj = { jobId: jid, petId: a0.petId, type: a0.serviceType, sessions: Number(a0.sessions) || 1, startDate: a0.startDate,
+          endDate: a0.endDate, price: Number(a0.price) || 0, tip: Number(a0.tip) || 0, pickupPrice: Number(a0.pickupPrice) || 0,
+          cost: Number(a0.cost) || 0, source: '', note: a0.note || '', room: a0.room || '', checkInTime: a0.checkInTime || '', checkOutTime: a0.checkOutTime || '' };
+        nj.netTotal = nj.price + nj.tip + nj.pickupPrice - nj.cost;
+        f.jobs[a0.petId] = (f.jobs[a0.petId] || []).filter(function (j) { return j.jobId !== jid; }).concat([nj]);
+        f.rooms.bookings = f.rooms.bookings.filter(function (b) { return b.jobId !== jid; });
+        if (nj.type === 'Boarding') {
+          var pp = f.pets.filter(function (x) { return x.id === a0.petId; })[0] || {};
+          f.rooms.bookings.push({ jobId: jid, petId: a0.petId, petName: pp.name, owner: pp.owner, room: nj.room, startDate: nj.startDate,
+            startTime: nj.checkInTime, endDate: nj.endDate, endTime: nj.checkOutTime });
+        }
+        data = { ok: true, jobs: f.jobs[a0.petId], pets: f.pets, roomData: f.rooms }; break;
+      case 'addProduct':
+        f.products = [Object.assign({}, a0, { id: 'pnew', image: '', cost: Number(a0.cost) || 0, postPrice: Number(a0.postPrice) || 0,
+          salePrice: Number(a0.salePrice) || 0 })].concat(f.products);
+        data = { ok: true, products: f.products }; break;
+      case 'markAsSold':
+        f.products.forEach(function (x) { if (x.id === a0) { x.sold = true; x.salePrice = Number(req.args[1]) || 0; x.saleDate = req.args[2]; } });
+        data = { ok: true, products: f.products }; break;
+      case 'deleteProduct':
+        f.products = f.products.filter(function (x) { return x.id !== a0; });
+        data = { ok: true, products: f.products }; break;
+      case 'addPokerBatchResults': data = { ok: true, poker: f.poker }; break;
       case 'getRooms': data = f.rooms; break;
       case 'saveRoom':
         if (a0.isNew) f.rooms.rooms.push({ name: a0.name, open: a0.open !== false, note: '' });
@@ -155,21 +180,31 @@ FAKE_API = """
       default: data = { ok: true };
     }
     var delay = f.delays[req.action + ':' + (typeof a0 === 'string' ? a0 : '')] || 0;
+    var body = JSON.stringify({ ok: true, data: data });
+    if (f.hold && f.hold[req.action]) {   // test holds the answer until window.__release(action)
+      return new Promise(function (res) { window.__held.push({ action: req.action, go: function () { res(new Response(body, { status: 200 })); } }); });
+    }
     return new Promise(function (res) {
-      setTimeout(function () { res(new Response(JSON.stringify({ ok: true, data: data }), { status: 200 })); }, delay);
+      setTimeout(function () { res(new Response(body, { status: 200 })); }, delay);
     });
+  };
+  window.__held = [];
+  window.__release = function (action) {
+    var keep = [];
+    window.__held.forEach(function (h) { if (h.action === action) h.go(); else keep.push(h); });
+    window.__held = keep;
   };
   try { localStorage.setItem('vanbiz_api_key', 'k'); } catch (e) {}
 })();
 """
 
 
-def fake(delays=None, summary=None, pets=None, errors=None):
-    return {'errors': errors or {}, 'pets': pets or PETS, 'jobs': JOBS, 'photos': {'pa': ['https://lh3.googleusercontent.com/d/PHOTOA0000000000000000001']},
+def fake(delays=None, summary=None, pets=None, errors=None, hold=None, net_fail=None):
+    return {'errors': errors or {}, 'hold': hold or {}, 'netFail': net_fail or {}, 'pets': pets or PETS, 'jobs': JOBS, 'photos': {'pa': ['https://lh3.googleusercontent.com/d/PHOTOA0000000000000000001']},
             'products': PRODUCTS, 'poker': POKER, 'summary': summary or SUMMARY, 'rooms': ROOMS, 'delays': delays or {}}
 
 
-def open_page(browser, delays=None, dialog='accept', summary=None, pets=None, image_cors=True, server_errors=None):
+def open_page(browser, delays=None, dialog='accept', summary=None, pets=None, image_cors=True, server_errors=None, hold=None, net_fail=None):
     context = browser.new_context()
     page = context.new_page()
     errors, dialogs, requests = [], [], []
@@ -189,7 +224,7 @@ def open_page(browser, delays=None, dialog='accept', summary=None, pets=None, im
     context.route('https://lh3.googleusercontent.com/**', lambda r, *_: r.fulfill(
         body=PNG_1PX, content_type='image/png', headers={'Access-Control-Allow-Origin': '*' if image_cors else 'https://another-site.example'}))
     context.route('https://drive.google.com/**', lambda r, *_: r.abort())
-    page.add_init_script(FAKE_API.replace('__FAKE__', json.dumps(fake(delays, summary, pets, server_errors))))
+    page.add_init_script(FAKE_API.replace('__FAKE__', json.dumps(fake(delays, summary, pets, server_errors, hold, net_fail))))
     page.goto(BASE)
     page.wait_for_selector('#petList >> text=Mochi')
     page.errors, page.dialogs, page.requests = errors, dialogs, requests
@@ -775,6 +810,285 @@ def a_closure_can_be_removed(browser):
     page.wait_for_timeout(300)
     assert last_call(page, 'deleteRoomClosure') == ['cl1']
     assert page.locator('#roomGrid [data-closure="cl1"]').count() == 0
+
+
+# ---------- saves show right away (the server answers in the background) ----------
+def calls_of(page, action):
+    return [c for c in page.evaluate('window.__calls') if c['action'] == action]
+
+
+def add_tofu_job(page, note, start=None, end=None, price='40'):
+    page.select_option('#j_type', 'Dropin Visit')
+    page.fill('#j_startDate', start or day(20))
+    page.fill('#j_endDate', end or start or day(20))
+    page.fill('#j_price', price)
+    page.fill('#j_note', note)
+    page.click('#j_submitBtn')
+
+
+@test
+def a_new_job_shows_at_once_while_the_server_is_still_saving(browser):
+    page = open_page(browser, hold={'saveJob': True})
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    add_tofu_job(page, 'FAST-JOB')
+    page.wait_for_selector('#jobsList >> text=FAST-JOB', timeout=1000)
+    assert 'กำลังบันทึก' in page.inner_text('#jobsList')
+    assert page.input_value('#j_note') == '', 'the form should be ready for the next job'
+    assert page.is_visible('#saveBadge') and 'กำลังบันทึก' in page.inner_text('#saveBadge')
+    page.evaluate("window.__release('saveJob')")
+    wait_until(page, "!document.getElementById('jobsList').innerText.includes('กำลังบันทึก')")
+    assert 'FAST-JOB' in page.inner_text('#jobsList')
+    wait_until(page, "!document.getElementById('saveBadge').innerText.includes('กำลังบันทึก')")
+
+
+@test
+def a_new_job_is_sent_with_an_id_so_a_resend_cannot_save_it_twice(browser):
+    page = open_page(browser)
+    open_jobs(page, 'Tofu')
+    add_tofu_job(page, 'ID-JOB')
+    wait_until(page, "window.__calls.some(c => c.action === 'saveJob')")
+    sent = last_call(page, 'saveJob')[0]
+    assert len(sent.get('newId', '')) == 8 and not sent['jobId'], sent
+
+
+@test
+def the_pet_card_and_the_room_page_update_at_once_after_a_job_save(browser):
+    page = open_page(browser, hold={'saveJob': True})
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    page.select_option('#j_type', 'Boarding')
+    page.select_option('#j_room', 'BR2')
+    page.fill('#j_startDate', day(6))
+    page.fill('#j_endDate', day(7))
+    page.fill('#j_price', '70')
+    page.click('#j_submitBtn')
+    new_id = last_call(page, 'saveJob')[0]['newId']
+    page.click('#jobsModal button:has-text("×")')
+    assert '120.00' in card(page, 'Tofu').inner_text(), card(page, 'Tofu').inner_text()   # 50 + 70
+    n = len(calls_of(page, 'getPetSitterData'))
+    page.evaluate('refreshData()')   # a reload while the save is on its way must not undo what is shown
+    wait_until(page, "window.__calls.filter(c => c.action === 'getPetSitterData').length > %d" % n)
+    page.wait_for_timeout(300)
+    assert '120.00' in card(page, 'Tofu').inner_text(), card(page, 'Tofu').inner_text()
+    page.click('#pview-rooms')
+    page.wait_for_selector('#roomGrid [data-room="BR2"] [data-job="%s"]' % new_id, timeout=1000)
+
+
+@test
+def a_job_that_is_still_saving_cannot_be_edited_or_deleted_yet(browser):
+    page = open_page(browser, hold={'saveJob': True})
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    add_tofu_job(page, 'PENDING-JOB')
+    page.wait_for_selector('#jobsList >> text=PENDING-JOB')
+    row = page.locator('#jobsList > div', has_text='PENDING-JOB')
+    assert row.locator('button:has-text("แก้ไข")').count() == 0
+    assert row.locator('button[title="ลบ Job"]').count() == 0
+
+
+@test
+def a_save_the_server_refuses_is_undone_and_the_reason_is_shown(browser):
+    page = open_page(browser, server_errors={'saveJob': 'ห้อง BR1 ไม่ว่าง: TEST-REASON'})
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    page.wait_for_timeout(500)
+    loads = len(calls_of(page, 'getPetJobs')) + len(calls_of(page, 'getPetSitterData'))
+    add_tofu_job(page, 'REFUSED-JOB')
+    wait_until(page, "!document.getElementById('jobsList').innerText.includes('REFUSED-JOB')")
+    page.wait_for_timeout(300)
+    assert len(calls_of(page, 'getPetJobs')) + len(calls_of(page, 'getPetSitterData')) == loads, 'undo should be instant, without reloading'
+    assert any('TEST-REASON' in d for d in page.dialogs), page.dialogs
+    assert page.input_value('#j_note') == 'REFUSED-JOB', 'the form should come back so nothing has to be typed again'
+    assert '50.00' in card(page, 'Tofu').inner_text()
+
+
+@test
+def a_room_clash_is_caught_before_anything_is_sent(browser):
+    page = open_page(browser)
+    open_jobs(page, 'Tofu')
+    page.select_option('#j_type', 'Boarding')
+    page.fill('#j_startDate', day(1))
+    page.fill('#j_endDate', day(2))   # Kumo has BR1 then
+    page.select_option('#j_room', 'BR1')
+    page.click('#j_submitBtn')
+    page.wait_for_timeout(300)
+    assert not calls_of(page, 'saveJob')
+    assert any('ไม่ว่าง' in d for d in page.dialogs), page.dialogs
+
+
+@test
+def saves_go_to_the_server_one_at_a_time_in_order(browser):
+    page = open_page(browser, hold={'saveJob': True})
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    add_tofu_job(page, 'FIRST-JOB')
+    add_tofu_job(page, 'SECOND-JOB', start=day(21))
+    page.wait_for_timeout(300)
+    assert [c['args'][0]['note'] for c in calls_of(page, 'saveJob')] == ['FIRST-JOB']
+    assert '2' in page.inner_text('#saveBadge')
+    page.evaluate("window.__release('saveJob')")
+    wait_until(page, "window.__calls.filter(c => c.action === 'saveJob').length === 2")
+    assert calls_of(page, 'saveJob')[1]['args'][0]['note'] == 'SECOND-JOB'
+    page.wait_for_timeout(200)
+    assert 'SECOND-JOB' in page.inner_text('#jobsList'), 'the first answer must not hide the second job that is still saving'
+    page.evaluate("window.__release('saveJob')")
+    wait_until(page, "!document.getElementById('jobsList').innerText.includes('กำลังบันทึก')")
+    text = page.inner_text('#jobsList')
+    assert 'FIRST-JOB' in text and 'SECOND-JOB' in text, text
+
+
+@test
+def without_network_a_save_waits_and_is_sent_when_back_online(browser):
+    page = open_page(browser)
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    page.context.set_offline(True)
+    add_tofu_job(page, 'OFFLINE-JOB')
+    page.wait_for_selector('#jobsList >> text=OFFLINE-JOB', timeout=1000)
+    page.wait_for_timeout(500)
+    assert 'รอเน็ต' in page.inner_text('#saveBadge'), page.inner_text('#saveBadge')
+    assert not page.dialogs, page.dialogs
+    page.context.set_offline(False)
+    wait_until(page, "window.__calls.some(c => c.action === 'saveJob' && c.args[0].note === 'OFFLINE-JOB')")
+    wait_until(page, "!document.getElementById('jobsList').innerText.includes('กำลังบันทึก')")
+
+
+@test
+def a_dropped_connection_is_retried_with_the_same_job_id(browser):
+    page = open_page(browser, net_fail={'saveJob': 1})
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    add_tofu_job(page, 'RETRY-JOB')
+    wait_until(page, "window.__calls.filter(c => c.action === 'saveJob').length === 2", timeout=20)
+    a, b = [c['args'][0] for c in calls_of(page, 'saveJob')]
+    assert a['newId'] == b['newId'], (a, b)
+    wait_until(page, "!document.getElementById('jobsList').innerText.includes('กำลังบันทึก')")
+    assert not page.dialogs, page.dialogs
+
+
+@test
+def a_save_still_waiting_when_the_app_closes_is_sent_when_it_opens_again(browser):
+    page = open_page(browser, hold={'saveJob': True})
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    add_tofu_job(page, 'REOPEN-JOB')
+    first = last_call(page, 'saveJob')[0]
+    page.evaluate("window.__fake.hold = {}")
+    page.reload()
+    page.wait_for_selector('#petList >> text=Mochi')
+    wait_until(page, "window.__calls.some(c => c.action === 'saveJob')")
+    again = last_call(page, 'saveJob')[0]
+    assert again['newId'] == first['newId'] and again['note'] == 'REOPEN-JOB', again
+
+
+@test
+def an_add_that_may_have_reached_the_server_is_not_sent_twice_after_reopening(browser):
+    page = open_page(browser, hold={'addProduct': True})
+    page.click('#tab-inventory')
+    page.click("button[onclick=\"openAddProductModal()\"]")
+    page.fill('#a_name', 'MAYBE-SAVED')
+    page.click('#a_submitBtn')
+    wait_until(page, "window.__calls.some(c => c.action === 'addProduct')")
+    page.reload()
+    page.wait_for_selector('#petList >> text=Mochi')
+    page.wait_for_timeout(800)
+    assert not calls_of(page, 'addProduct')
+    assert any('ไม่แน่ใจ' in d and 'MAYBE-SAVED' in d for d in page.dialogs), page.dialogs
+
+
+@test
+def deleting_a_job_removes_it_at_once(browser):
+    page = open_page(browser, hold={'deleteJob': True})
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    page.click('#jobsList button[title="ลบ Job"]')
+    page.wait_for_timeout(200)
+    assert 'JOB-OF-B' not in page.inner_text('#jobsList')
+    assert '$0.00' in card(page, 'Tofu').inner_text(), card(page, 'Tofu').inner_text()
+
+
+@test
+def editing_a_pet_closes_the_form_and_shows_the_change_at_once(browser):
+    page = open_page(browser, hold={'updateAnimal': True})
+    card(page, 'Tofu').locator('button:has-text("แก้ไข")').click()
+    page.fill('#an_owner', 'NEW-OWNER')
+    page.click('#an_submitBtn')
+    page.wait_for_selector('#petList >> text=NEW-OWNER', timeout=1500)
+    assert page.is_hidden('#addAnimalModal')
+
+
+@test
+def a_new_pet_shows_at_once_and_waits_to_open_its_jobs(browser):
+    page = open_page(browser, hold={'addAnimal': True})
+    page.click("button[onclick=\"openAddAnimalModal()\"]")
+    page.fill('#an_name', 'NEWPET')
+    page.click('#an_submitBtn')
+    page.wait_for_selector('#petList >> text=NEWPET', timeout=1500)
+    card(page, 'NEWPET').locator('text=ดู Jobs').click()
+    page.wait_for_timeout(200)
+    assert page.is_hidden('#jobsModal')
+    assert any('รอ' in d for d in page.dialogs), page.dialogs
+
+
+@test
+def a_product_and_a_sale_show_at_once(browser):
+    page = open_page(browser, hold={'addProduct': True, 'markAsSold': True})
+    page.click('#tab-inventory')
+    page.wait_for_selector('#productList >> text=Lamp')
+    page.click("button[onclick=\"openAddProductModal()\"]")
+    page.fill('#a_name', 'QUICK-ITEM')
+    page.click('#a_submitBtn')
+    page.wait_for_selector('#productList >> text=QUICK-ITEM', timeout=1500)
+    page.locator('#productList > div', has_text='Lamp').locator('text=บันทึกว่าขายแล้ว').click()
+    page.fill('#s_price', '9')
+    page.click('#s_submitBtn')
+    page.wait_for_selector('#productList > div:has-text("Lamp") >> text=ขายแล้ว:', timeout=1500)
+
+
+@test
+def a_room_change_shows_at_once(browser):
+    page = open_rooms(browser)
+    page.evaluate("window.__fake.hold = { saveRoom: true }")
+    page.click('#manageRoomsBtn')
+    page.click('#manageRoomList [data-room="LV"] [data-action="toggle"]')
+    page.wait_for_timeout(200)
+    assert 'เปิดรับจอง' in page.inner_text('#manageRoomList [data-room="LV"]')
+
+
+@test
+def reopening_the_jobs_window_while_saving_still_shows_the_new_job(browser):
+    page = open_page(browser, hold={'saveJob': True})
+    open_jobs(page, 'Tofu')
+    page.wait_for_selector('#jobsList >> text=JOB-OF-B')
+    add_tofu_job(page, 'STAYS-JOB')
+    # like the real server while the save is still running: the job is not in the sheet yet
+    page.evaluate("window.__fake.jobs.pb = window.__fake.jobs.pb.filter(j => j.note !== 'STAYS-JOB')")
+    page.click('#jobsModal button:has-text("×")')
+    n = len(calls_of(page, 'getPetJobs'))
+    open_jobs(page, 'Tofu')
+    wait_until(page, "window.__calls.filter(c => c.action === 'getPetJobs').length > %d" % n)
+    page.wait_for_timeout(300)
+    assert 'STAYS-JOB' in page.inner_text('#jobsList')
+
+
+@test
+def a_product_added_without_network_is_sent_once_when_back_online(browser):
+    page = open_page(browser)
+    page.click('#tab-inventory')
+    page.wait_for_selector('#productList >> text=Lamp')
+    page.context.set_offline(True)
+    page.click("button[onclick=\"openAddProductModal()\"]")
+    page.fill('#a_name', 'OFFLINE-ITEM')
+    page.click('#a_submitBtn')
+    page.wait_for_selector('#productList >> text=OFFLINE-ITEM', timeout=1500)
+    page.wait_for_timeout(500)
+    assert not calls_of(page, 'addProduct')
+    page.context.set_offline(False)
+    wait_until(page, "window.__calls.some(c => c.action === 'addProduct')")
+    page.wait_for_timeout(500)
+    assert len(calls_of(page, 'addProduct')) == 1
+    assert not page.dialogs, page.dialogs
 
 
 def main():

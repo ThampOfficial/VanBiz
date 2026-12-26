@@ -17,6 +17,7 @@ class Range {
     Object.assign(this, { sheet, r, c, nr, nc });
   }
   getValues() {
+    this.sheet.reads = (this.sheet.reads || 0) + 1;
     const out = [];
     for (let i = 0; i < this.nr; i++) {
       const row = this.sheet.rows[this.r - 1 + i] || [];
@@ -636,6 +637,156 @@ test('the app can call the room functions through the API', () => {
   const c = api(w, 'getRooms', []).data.closures[0];
   assert.strictEqual(api(w, 'deleteRoomClosure', [c.closureId]).ok, true);
   assert.strictEqual(api(w, 'deleteRoom', ['BR3']).ok, true);
+});
+
+// Faster saves: clear only the caches a save affects, and patch pets/rooms instead of rebuilding them
+const readsOf = w => { const o = {}; Object.keys(w.sheets).forEach(n => { o[n] = w.sheets[n].reads || 0; }); return o; };
+const readsSince = (w, before) => { const o = {}; Object.keys(w.sheets).forEach(n => { const d = (w.sheets[n].reads || 0) - (before[n] || 0); if (d) o[n] = d; }); return o; };
+const warm = w => { w.ctx.getPetSitterData(); w.ctx.getRooms(); w.ctx.getProducts(); w.ctx.getPokerData(); w.ctx.getRevenueSummary(); w.next(); };
+const job = extra => Object.assign({ petId: 'bbbb2222', serviceType: 'Dropin Visit', startDate: '2026-05-01', endDate: '2026-05-02', price: 40 }, extra || {});
+
+test('saving a job keeps the products and poker caches (they did not change)', () => {
+  const w = load(); warm(w);
+  w.ctx.saveJob(job());
+  w.next();
+  const before = readsOf(w);
+  w.ctx.getProducts(); w.ctx.getPokerData();
+  assert.deepStrictEqual(readsSince(w, before), {});
+});
+
+test('saving a job with warm caches reads the Jobs sheet once and does not re-read Animals or the care log', () => {
+  const w = load(); warm(w);
+  const before = readsOf(w);
+  w.ctx.saveJob(job());
+  assert.deepStrictEqual(readsSince(w, before), { Jobs: 1 });
+});
+
+test('after a new job the pets list (returned and cached) shows the new revenue and newest date', () => {
+  const w = load(); warm(w);
+  const res = w.ctx.saveJob(job({ startDate: '2026-06-10', endDate: '2026-06-10', price: 40, tip: 5 }));
+  const p = plain(res.pets).find(x => x.id === 'bbbb2222');
+  assert.strictEqual(p.totalRevenue, 37.8 + 45);
+  assert.strictEqual(p.sortDateKey, '2026-06-10');
+  w.next();
+  assert.strictEqual(plain(pet(w, 'bbbb2222')).totalRevenue, 37.8 + 45);
+});
+
+test('patched pets and rooms after each job save or delete match a full fresh load', () => {
+  const w = load(); warm(w);
+  const same = (res, petId, what) => {
+    w.next();
+    assert.deepStrictEqual(plain(w.ctx.getPetSitterData()), plain(res.pets), what + ': cached pets differ from the reply');
+    assert.deepStrictEqual(plain(w.ctx.getRooms()), plain(res.roomData), what + ': cached rooms differ from the reply');
+    w.next();
+    assert.deepStrictEqual(plain(res.pets), plain(w.ctx.getPetSitterData(true)), what + ': pets differ from a fresh load');
+    assert.deepStrictEqual(plain(res.roomData), plain(w.ctx.getRooms(true)), what + ': rooms differ from a fresh load');
+    assert.deepStrictEqual(plain(res.jobs), plain(w.ctx.getPetJobs(petId)), what + ': jobs differ from a fresh load');
+    w.next();
+  };
+  const r1 = w.ctx.saveJob(booking('cccc3333', 'BR2', dayOffset(3), '15:00', dayOffset(5), '10:00', { price: 90 }));
+  same(r1, 'cccc3333', 'new booking');
+  const kumo = roomJob(r1, 'BR2');
+  same(w.ctx.saveJob(job({ jobId: 'job00002', petId: 'bbbb2222', price: 99, tip: 7, pickupPrice: 3, cost: 2, sessions: 4, note: 'edited' })), 'bbbb2222', 'edit');
+  same(w.ctx.saveJob(Object.assign(booking('cccc3333', 'BR1', dayOffset(3), '16:00', dayOffset(6), '09:00'), { jobId: kumo.jobId })), 'cccc3333', 'move room');
+  same(w.ctx.saveJob(job({ jobId: kumo.jobId, petId: 'cccc3333' })), 'cccc3333', 'boarding to drop-in');
+  same(w.ctx.deleteJob('job00001', 'aaaa1111'), 'aaaa1111', 'delete');
+});
+
+test('saving a job with cold caches still sends back pets and the room schedule', () => {
+  const w = load();
+  const res = w.ctx.saveJob(booking('aaaa1111', 'BR1', dayOffset(10), '14:00', dayOffset(12), '11:00'));
+  assert.ok(plain(res.pets).some(p => p.id === 'aaaa1111'));
+  assert.ok(plain(res.roomData).bookings.some(b => b.room === 'BR1'));
+});
+
+test('a job save clears the profit summary so new revenue shows on the dashboard', () => {
+  const w = load(); warm(w);
+  const before = plain(w.ctx.getRevenueSummary()).totalPetProfit;
+  w.ctx.saveJob(job({ startDate: '2026-01-02', endDate: '2026-01-02', price: 10 }));
+  w.next();
+  assert.strictEqual(plain(w.ctx.getRevenueSummary()).totalPetProfit, before + 10);
+});
+
+test('a new job gets an ID not used by any other job', () => {
+  const w = load(); warm(w);
+  const res = w.ctx.saveJob(job());
+  const ids = w.sheets.Jobs.rows.slice(1).map(r => String(r[0]));
+  assert.strictEqual(new Set(ids).size, ids.length);
+  assert.ok(plain(res.jobs).some(j => j.jobId === lastJobRow(w)[0]));
+});
+
+test('saving a product keeps the pets and rooms caches', () => {
+  const w = load(); warm(w);
+  w.ctx.addProduct({ name: 'Lamp', cost: 5 });
+  w.next();
+  const before = readsOf(w);
+  w.ctx.getPetSitterData(); w.ctx.getRooms();
+  assert.deepStrictEqual(readsSince(w, before), {});
+});
+
+test('saving a product clears the profit summary', () => {
+  const w = load(); warm(w);
+  const before = plain(w.ctx.getRevenueSummary()).totalProductProfit;
+  w.ctx.addProduct({ name: 'Lamp', cost: 5, sold: true, saleDate: '2026-01-03', salePrice: 25 });
+  w.next();
+  assert.strictEqual(plain(w.ctx.getRevenueSummary()).totalProductProfit, before + 20);
+});
+
+test('changing a room keeps the pets and products caches', () => {
+  const w = load(); warm(w);
+  w.ctx.saveRoom({ name: 'BR1', open: false });
+  w.next();
+  const before = readsOf(w);
+  w.ctx.getPetSitterData(); w.ctx.getProducts();
+  assert.deepStrictEqual(readsSince(w, before), {});
+});
+
+test('editing a pet refreshes the owner shown in the room schedule', () => {
+  const w = load();
+  w.ctx.saveJob(booking('cccc3333', 'BR2', dayOffset(3), '15:00', dayOffset(5), '10:00'));
+  warm(w);
+  w.ctx.updateAnimal({ id: 'cccc3333', name: 'Kumo', category: 'Cat', owner: 'Dee', location: '7 Sample Rd', room: '' });
+  w.next();
+  assert.strictEqual(plain(w.ctx.getRooms()).bookings.find(b => b.petId === 'cccc3333').owner, 'Dee');
+});
+
+test('saving poker results keeps the pets cache', () => {
+  const w = load(); warm(w);
+  w.ctx.addPokerBatchResults({ date: '2026-03-01', rows: [{ player: 'P1', buyin: 100, cashedOut: 150 }] });
+  w.next();
+  const before = readsOf(w);
+  w.ctx.getPetSitterData();
+  assert.deepStrictEqual(readsSince(w, before), {});
+});
+
+test('a new job sent with an ID from the app is saved under that ID', () => {
+  const w = load();
+  const res = w.ctx.saveJob(job({ newId: 'abcd1234' }));
+  assert.strictEqual(lastJobRow(w)[0], 'abcd1234');
+  assert.ok(plain(res.jobs).some(j => j.jobId === 'abcd1234'));
+});
+
+test('sending the same new job twice (retry after the network dropped) saves one row', () => {
+  const w = load();
+  const n = w.sheets.Jobs.rows.length;
+  w.ctx.saveJob(job({ newId: 'abcd1234', price: 40 }));
+  w.next();
+  w.ctx.saveJob(job({ newId: 'abcd1234', price: 40 }));
+  assert.strictEqual(w.sheets.Jobs.rows.length, n + 1);
+});
+
+test('an app ID that belongs to another pet\'s job is refused', () => {
+  const w = load();
+  w.ctx.saveJob(job({ newId: 'abcd1234' }));
+  assert.throws(() => w.ctx.saveJob(job({ newId: 'abcd1234', petId: 'aaaa1111' })), /สัตว์ตัวอื่น/);
+});
+
+test('an app ID that is not 8 hex characters is ignored (a new ID is made)', () => {
+  const w = load();
+  w.ctx.saveJob(job({ newId: 'job00001' }));
+  const id = String(lastJobRow(w)[0]);
+  assert.ok(/^[0-9a-f]{8}$/.test(id) && id !== 'job00001', id);
+  assert.strictEqual(w.sheets.Jobs.rows.filter(r => r[0] === 'job00001').length, 1);
 });
 
 // ---------- runner ----------

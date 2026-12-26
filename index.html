@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <!-- สไตล์ของแอปเอง (เปิดเร็วกว่าโหลด Tailwind จาก CDN และใช้ได้ตอนออฟไลน์) — เพิ่ม class ใหม่แล้วต้องรัน: npm run build:css -->
-  <link rel="stylesheet" href="tailwind.css?v=83b520a8f1">
+  <link rel="stylesheet" href="tailwind.css?v=db044a3240">
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -706,6 +706,8 @@
   </div>
 
   <!-- ดูรูปขนาดใหญ่ -->
+  <!-- ป้ายสถานะการบันทึก: อยู่นอก header เพื่อให้อยู่เหนือหน้าต่าง popup -->
+  <div id="saveBadge" role="status" aria-live="polite" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-[65] whitespace-nowrap rounded-full bg-slate-900/90 text-white text-xs font-semibold px-4 py-2 shadow-lg"></div>
   <div id="lightbox" class="hidden fixed inset-0 z-[70] bg-black/90 flex flex-col items-center justify-center p-4" onclick="closeLightbox()">
     <img id="lightboxImg" class="max-h-[85vh] max-w-full rounded-xl object-contain" referrerpolicy="no-referrer">
     <div id="lightboxCaption" class="text-white text-sm mt-3"></div>
@@ -903,12 +905,239 @@ function syncing(delta) {
 }
 function fetchData(fnName, key, onData, onFail) {
   syncing(1);
-  callServer(fnName, [FORCE], function(d) { syncing(-1); lsSet(key, d); onData(d); },
+  // มีงานบันทึกที่ยังรอส่งสำหรับข้อมูลนี้: ไม่ทับของที่แสดงอยู่ (คำตอบของงานบันทึกจะส่งข้อมูลล่าสุดมาเอง)
+  callServer(fnName, [FORCE], function(d) { syncing(-1); if (savePending(key)) return; lsSet(key, d); onData(d); },
     function(msg, offline) { syncing(-1); if (offline) showOffline(true); if (onFail) onFail(msg, offline); });
 }
 function setPets(d) { petsData = d || []; lsSet('pets', petsData); renderPets(); }
 function setProducts(d) { productsData = d || []; lsSet('products', productsData); renderProducts(); }
 function setPoker(d) { pokerData = d || { results: [] }; lsSet('poker', pokerData); renderPokerDashboard(); renderPokerRawTable(); }
+
+// === บันทึกแบบไม่ต้องรอ ===
+// กดบันทึกแล้วหน้าจอเปลี่ยนทันที แล้วส่งงานไปเซิร์ฟเวอร์ทีละงานตามลำดับอยู่เบื้องหลัง
+// - เซิร์ฟเวอร์ปฏิเสธ → ย้อนกลับเป็นข้อมูลเดิมและแจ้งเหตุผล
+// - ไม่มีเน็ต → รอแล้วส่งเองเมื่อเน็ตกลับมา (งานที่ส่งซ้ำได้ปลอดภัยจะลองใหม่เองถ้าเน็ตหลุดระหว่างส่ง)
+// - คิวเก็บไว้ในเครื่อง: ปิดแอปก่อนส่งเสร็จ เปิดใหม่แล้วส่งต่อให้
+// op = { fn, args, keys: ['pets', 'rooms', 'products', 'poker', 'jobs:<petId>'], label, retry, tolerate, petId, local(), onFail(msg) }
+var saveQ = [], saveRunning = false, saveBatch = null, saveRetryTimer = null, saveRetryWait = 3000, saveHooks = {};
+function clone(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
+function savePending(key) { return saveQ.some(function(o) { return o.keys.indexOf(key) !== -1; }); }
+function stateGet(key) {
+  if (key === 'pets') return petsData;
+  if (key === 'rooms') return roomData;
+  if (key === 'products') return productsData;
+  if (key === 'poker') return pokerData;
+  var id = key.slice(5);
+  return jobsModalShows(id) ? currentJobsCache : lsGet('jobs_' + id);
+}
+function stateSet(key, v) {
+  if (key === 'pets') return setPets(v);
+  if (key === 'rooms') { if (v && v.rooms) setRoomData(v); return; }
+  if (key === 'products') return setProducts(v);
+  if (key === 'poker') return setPoker(v);
+  var id = key.slice(5);
+  lsSet('jobs_' + id, v);
+  if (jobsModalShows(id)) { currentJobsCache = v || []; renderJobs(currentJobsCache); }
+}
+function newBatch() { return { snap: {}, latest: {}, failed: {}, ok: {}, refresh: {}, problems: [] }; }
+
+function queueSave(op) {
+  op.qid = newPhotoId() + newPhotoId();
+  if (!saveBatch) saveBatch = newBatch();
+  op.keys.forEach(function(k) { if (!(k in saveBatch.snap)) saveBatch.snap[k] = clone(stateGet(k)); });
+  saveHooks[op.qid] = { onFail: op.onFail };
+  var local = op.local;
+  delete op.local; delete op.onFail;
+  saveQ.push(op);
+  if (local) local();
+  persistSaveQ();
+  runSaveQ();
+}
+function persistSaveQ() {
+  var ops = saveQ.map(function(o) {
+    return { qid: o.qid, fn: o.fn, args: o.args, keys: o.keys, label: o.label, retry: !!o.retry, tolerate: o.tolerate || '', petId: o.petId || '', sent: !!o.sent };
+  });
+  try { localStorage.setItem(LS_PREFIX + 'saveq', JSON.stringify(ops)); }
+  catch (e) { // รูปใหญ่เกินที่เครื่องเก็บได้: เก็บไว้เฉพาะงานที่ไม่มีรูป
+    try { localStorage.setItem(LS_PREFIX + 'saveq', JSON.stringify(ops.filter(function(o) { return JSON.stringify(o.args).length < 100000; }))); } catch (e2) {}
+  }
+  updateSaveBadge();
+}
+function runSaveQ() {
+  if (saveRunning || !saveQ.length) return;
+  clearTimeout(saveRetryTimer); saveRetryTimer = null;
+  if (navigator.onLine === false) { updateSaveBadge(); return; }   // ส่งเมื่อเน็ตกลับมา (ดู event 'online')
+  var op = saveQ[0];
+  saveRunning = true;
+  op.sent = true;
+  persistSaveQ();
+  callServer(op.fn, op.args, function(res) {
+    saveRunning = false; saveRetryWait = 3000;
+    saveQ.shift();
+    persistSaveQ();
+    takeSaveResult(op, res);
+    afterSaveOp();
+  }, function(msg, offline) {
+    saveRunning = false;
+    var b = saveBatch || (saveBatch = newBatch());
+    if (offline && op.retry) {   // เน็ตหลุด และงานนี้ส่งซ้ำได้ปลอดภัย: รอแล้วส่งใหม่
+      op.tries = (op.tries || 0) + 1;
+      if (navigator.onLine !== false) { saveRetryTimer = setTimeout(runSaveQ, saveRetryWait); saveRetryWait = Math.min(saveRetryWait * 2, 60000); }
+      persistSaveQ();
+      return;
+    }
+    saveQ.shift();
+    persistSaveQ();
+    var hooks = saveHooks[op.qid] || {};
+    delete saveHooks[op.qid];
+    if (op.tries && op.tolerate && new RegExp(op.tolerate).test(msg)) {
+      // ส่งซ้ำแล้วเซิร์ฟเวอร์ตอบว่าไม่พบ/มีอยู่แล้ว = ครั้งก่อนบันทึกไปแล้ว
+      op.keys.forEach(function(k) { b.refresh[k] = true; });
+    } else {
+      op.keys.forEach(function(k) { b.failed[k] = true; if (offline) b.refresh[k] = true; });
+      b.problems.push(offline ? unsureText(op.label, 'เน็ตหลุดระหว่างส่ง')
+        : op.label + ' ไม่สำเร็จ: ' + msg + ' (ย้อนกลับเป็นข้อมูลเดิมแล้ว)');
+      if (hooks.onFail) { try { hooks.onFail(msg); } catch (e) {} }
+    }
+    afterSaveOp();
+  });
+}
+function takeSaveResult(op, res) {
+  var b = saveBatch || (saveBatch = newBatch());
+  delete saveHooks[op.qid];
+  var got = {};
+  if (res && res.pets) got.pets = res.pets;
+  if (res && res.roomData && res.roomData.rooms) got.rooms = res.roomData;
+  if (res && res.products) got.products = res.products;
+  if (res && res.poker) got.poker = res.poker;
+  if (res && res.jobs && op.petId) got['jobs:' + op.petId] = res.jobs;
+  op.keys.forEach(function(k) { b.ok[k] = true; });
+  Object.keys(got).forEach(function(k) {
+    b.latest[k] = got[k];
+    if (!savePending(k)) stateSet(k, got[k]);   // งานถัดไปยังแก้ข้อมูลนี้อยู่: รอคำตอบของงานนั้นแทน
+  });
+}
+function afterSaveOp() { if (saveQ.length) runSaveQ(); else finishSaveBatch(); }
+function finishSaveBatch() {
+  var b = saveBatch;
+  saveBatch = null;
+  if (!b) return;
+  Object.keys(b.failed).forEach(function(k) {
+    if (k in b.latest) stateSet(k, b.latest[k]);              // คำตอบล่าสุดจากเซิร์ฟเวอร์ = ข้อมูลจริง
+    else if (!b.ok[k] && (k in b.snap)) stateSet(k, b.snap[k]); // ย้อนกลับเป็นก่อนบันทึก
+    else b.refresh[k] = true;
+  });
+  refreshKeys(Object.keys(b.refresh));
+  updateSaveBadge();
+  if (b.problems.length) alert(b.problems.join('\n\n'));
+  else flashSaved();
+}
+function refreshKeys(keys) {
+  keys.forEach(function(k) {
+    if (k === 'pets') fetchData('getPetSitterData', 'pets', setPets);
+    else if (k === 'rooms') fetchData('getRooms', 'rooms', setRoomData);
+    else if (k === 'products') fetchData('getProducts', 'products', setProducts);
+    else if (k === 'poker') fetchData('getPokerData', 'poker', setPoker);
+    else if (k.indexOf('jobs:') === 0) callServer('getPetJobs', [k.slice(5)], function(j) { if (!savePending(k)) stateSet(k, j || []); }, function() {});
+  });
+}
+var saveFlashTimer = null;
+function updateSaveBadge() {
+  var el = $('saveBadge');
+  if (!el) return;
+  var n = saveQ.length;
+  if (!n) { if (!saveFlashTimer) el.classList.add('hidden'); return; }
+  clearTimeout(saveFlashTimer); saveFlashTimer = null;
+  var waiting = navigator.onLine === false || !!saveRetryTimer;
+  el.textContent = waiting ? '📡 รอเน็ต — จะบันทึก ' + n + ' รายการให้เอง' : '⏳ กำลังบันทึก' + (n > 1 ? ' ' + n + ' รายการ' : '') + '…';
+  el.classList.remove('hidden');
+}
+function flashSaved() {
+  var el = $('saveBadge');
+  if (!el) return;
+  el.textContent = '✓ บันทึกแล้ว';
+  el.classList.remove('hidden');
+  clearTimeout(saveFlashTimer);
+  saveFlashTimer = setTimeout(function() { saveFlashTimer = null; updateSaveBadge(); }, 1500);
+}
+// เปิดแอปใหม่: ส่งงานที่ค้างอยู่ต่อ (งานเพิ่มข้อมูลที่ส่งไปแล้วแต่ไม่รู้ผล ไม่ส่งซ้ำ กันข้อมูลซ้ำ)
+function resumeSaves() {
+  var ops = lsGet('saveq') || [];
+  if (!ops.length) return;
+  saveBatch = newBatch();
+  ops.forEach(function(o) {
+    if (o.sent && !o.retry) {
+      o.keys.forEach(function(k) { saveBatch.refresh[k] = true; });
+      saveBatch.problems.push(unsureText(o.label, 'ปิดแอปก่อนบันทึกเสร็จ'));
+    } else {
+      if (o.sent) o.tries = 1;
+      saveQ.push(o);
+    }
+  });
+  persistSaveQ();
+  if (saveQ.length) runSaveQ(); else finishSaveBatch();
+}
+window.addEventListener('online', function() { saveRetryWait = 3000; runSaveQ(); });
+window.addEventListener('offline', updateSaveBadge);
+window.addEventListener('beforeunload', function(e) { if (saveQ.length) { e.preventDefault(); e.returnValue = ''; } });
+// งานเพิ่มข้อมูลที่ส่งไปแล้วแต่ไม่รู้ผล: ไม่ส่งซ้ำ (อาจได้ข้อมูลซ้ำ) ให้ดูข้อมูลล่าสุดแล้วตัดสินใจเอง
+function unsureText(label, why) {
+  return 'ไม่แน่ใจว่า' + label + ' บันทึกแล้วหรือยัง เพราะ' + why + ' — แอปจะโหลดข้อมูลล่าสุดมาให้ (ถ้าไม่มีเน็ต จะโหลดเมื่อเน็ตกลับมา) ถ้าไม่เห็นรายการนี้ ค่อยบันทึกใหม่';
+}
+function stillSaving(what) { alert('กำลังบันทึก' + what + ' — รอสักครู่แล้วลองใหม่'); }
+
+// ข้อมูลที่หน้าเว็บคำนวณเองระหว่างรอเซิร์ฟเวอร์ (สูตรเดียวกับ Code.gs)
+function netOf(j) { var c = Number(j.cost) || 0; return (Number(j.price) || 0) + (Number(j.tip) || 0) + (Number(j.pickupPrice) || 0) + (c > 0 ? -c : c); }
+function sortJobs(list) { list.sort(function(a, b) { return (b.startDate || '1970-01-01').localeCompare(a.startDate || '1970-01-01'); }); }
+function petStatsFrom(jobs) {
+  var st = { totalRevenue: 0, serviceTypes: [], newestJobDate: '', newestJobPrice: 0, sortDateKey: '1970-01-01', byType: {} };
+  jobs.slice().reverse().forEach(function(j) {
+    var net = Number(j.netTotal) || 0, type = j.type || '', sd = j.startDate || '', ed = j.endDate || '';
+    st.totalRevenue += net;
+    if (type && st.serviceTypes.indexOf(type) === -1) st.serviceTypes.push(type);
+    var dateStr = sd ? sd + (ed && ed !== sd ? ' ถึง ' + ed : '') : '';
+    if (sd && sd >= st.sortDateKey) { st.sortDateKey = sd; st.newestJobDate = dateStr; st.newestJobPrice = net; }
+    var t = type.toLowerCase(), k = t.indexOf('drop') !== -1 ? 'dropin' : t.indexOf('board') !== -1 ? 'boarding' : t.indexOf('walk') !== -1 ? 'walking' : 'other';
+    var bt = st.byType[k] || (st.byType[k] = { newestJobDate: '', newestJobPrice: 0, sortDateKey: '1970-01-01' });
+    if (sd && sd >= bt.sortDateKey) { bt.sortDateKey = sd; bt.newestJobDate = dateStr; bt.newestJobPrice = net; }
+  });
+  return st;
+}
+function sortPetsList(list) {
+  list.sort(function(a, b) {
+    var x = a.sortDateKey || '1970-01-01', y = b.sortDateKey || '1970-01-01';
+    return x < y ? 1 : x > y ? -1 : (a.row || 0) - (b.row || 0);
+  });
+}
+// แสดงรายการ Job ใหม่ของสัตว์ตัวนั้น และอัปเดตรายได้บนการ์ด (เฉพาะเมื่อมีรายการ Job ครบอยู่ในเครื่อง)
+function applyPetJobsLocal(petId, list, complete) {
+  stateSet('jobs:' + petId, list);
+  var p = findPet(petId);
+  if (complete && p) { Object.assign(p, petStatsFrom(list)); sortPetsList(petsData); setPets(petsData); }
+}
+function petJobsNow(petId) { return clone(jobsModalShows(petId) && lsGet('jobs_' + petId) ? currentJobsCache : lsGet('jobs_' + petId)); }
+function setBookingLocal(jobId, j, p) {
+  var list = (roomData.bookings || []).filter(function(x) { return !sameText(x.jobId, jobId); });
+  if (j && j.type === 'Boarding' && j.startDate) {
+    list.push({ jobId: jobId, petId: j.petId, room: j.room || '', startDate: j.startDate, startTime: j.checkInTime || '',
+      endDate: j.endDate || j.startDate, endTime: j.checkOutTime || '', petName: (p && p.name) || j.petId, owner: (p && p.owner) || '' });
+  }
+  setRoomData(Object.assign({}, roomData, { bookings: list }));
+}
+function jobFromPayload(d, jobId, old) {
+  var boarding = d.serviceType === 'Boarding', room = boarding ? (d.room || '') : '';
+  var j = {
+    jobId: jobId, petId: d.petId, type: d.serviceType || 'Dropin Visit',
+    sessions: Number(d.sessions) || (old ? old.sessions : daysInclusive(d.startDate, d.endDate)),
+    startDate: d.startDate, endDate: d.endDate || d.startDate,
+    price: Number(d.price) || 0, tip: Number(d.tip) || 0, pickupPrice: Number(d.pickupPrice) || 0, cost: Number(d.cost) || 0,
+    source: old ? old.source || '' : '', note: d.note || '',
+    room: room, checkInTime: room ? d.checkInTime || '' : '', checkOutTime: room ? d.checkOutTime || '' : '',
+    _pending: true, _new: !old
+  };
+  j.netTotal = netOf(j);
+  return j;
+}
 
 var prefetched = false;
 function prefetchOthers() {
@@ -1021,6 +1250,7 @@ function renderPets() {
 
     var newestJobText = displayJobDate ? ('<div class="text-xs text-indigo-700 font-medium mt-0.5">🗓️ Job ล่าสุด: ' + esc(displayJobDate) + ' (<b class="text-emerald-600">' + money(displayJobPrice) + '</b>)</div>') : '';
 
+    var pendingTag = p._new || p._pending ? '<div class="text-[11px] text-indigo-600 font-semibold mt-0.5 animate-pulse">⏳ กำลังบันทึก…</div>' : '';
     html += '<div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 flex gap-3 fade-in relative">' +
         renderImage(p.image) +
         '<div class="min-w-0 flex-1">' +
@@ -1029,6 +1259,7 @@ function renderPets() {
             '<span class="text-[10px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full font-semibold border border-indigo-100">' + esc(p.category || 'Pet') + '</span>' +
           '</div>' +
           '<button onclick="openEditAnimalModal(\'' + jsq(p.id) + '\')" class="absolute top-3 right-3 text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-2 py-1 rounded-lg transition-colors">✏️ แก้ไข</button>' +
+          pendingTag +
           '<div class="text-xs text-slate-600 font-medium mt-0.5">👤 เจ้าของ: ' + esc(p.owner || '-') + '</div>' +
           '<div class="text-xs text-slate-600 font-medium mt-0.5">💰 รายได้รวม: ' + revText + '</div>' +
           newestJobText +
@@ -1145,6 +1376,7 @@ function openAddAnimalModal() {
 function openEditAnimalModal(id) {
   var p = findPet(id);
   if (!p) return;
+  if (p._new) return stillSaving('สัตว์ตัวนี้');
   var form = $('addAnimalForm');
   if (form) form.reset();
   var c = p.careDetail || {};
@@ -1176,8 +1408,6 @@ $('addAnimalForm').addEventListener('submit', function(e) {
   e.preventDefault();
   var name = $('an_name').value.trim();
   if (!name) return alert('กรุณากรอกชื่อสัตว์เลี้ยง');
-  var btn = $('an_submitBtn');
-  setBusy(btn, true);
 
   var petId = $('an_id').value;
   var careDetail = { logId: $('cl_logId').value };
@@ -1193,23 +1423,36 @@ $('addAnimalForm').addEventListener('submit', function(e) {
 
   payload.carePhotoRemove = carePhotoRemove;
   payload.carePhotos = {};
-  var fileInput = $('an_file');
-  var photoKeys = Object.keys(carePhotoFiles);
+  // เก็บไฟล์ไว้ก่อนปิดฟอร์ม (เปิดฟอร์มใหม่จะล้างค่าที่เลือกไว้)
+  var coverFile = $('an_file').files && $('an_file').files[0];
+  var photoFiles = Object.keys(carePhotoFiles).map(function(k) { return [k, carePhotoFiles[k]]; });
+  closeAddAnimalModal();
   var readNextCarePhoto = function(done) {
-    if (!photoKeys.length) return done();
-    var k = photoKeys.shift();
-    readImage(carePhotoFiles[k], function(img) { if (img) payload.carePhotos[k] = img; readNextCarePhoto(done); });
+    if (!photoFiles.length) return done();
+    var f = photoFiles.shift();
+    readImage(f[1], function(img) { if (img) payload.carePhotos[f[0]] = img; readNextCarePhoto(done); });
   };
-  readNextCarePhoto(function() { readImage(fileInput.files && fileInput.files[0], function(img) {
+  readNextCarePhoto(function() { readImage(coverFile, function(img) {
     payload.image = img;
-    callServer(petId ? 'updateAnimal' : 'addAnimal', [payload], function(res) {
-      setBusy(btn, false, 'บันทึกข้อมูล');
-      closeAddAnimalModal();
-      if (res && res.pets) { setPets(res.pets); }
-    }, function(msg) {
-      setBusy(btn, false, 'บันทึกข้อมูล');
-      alert('เกิดข้อผิดพลาด: ' + msg);
-    });
+    var tempId = 'new-' + newPhotoId();
+    queueSave({ fn: petId ? 'updateAnimal' : 'addAnimal', args: [payload], keys: ['pets', 'rooms'], retry: !!petId,
+      label: (petId ? 'การแก้ไข ' : 'การเพิ่ม ') + name,
+      local: function() {
+        if (!petId) {
+          petsData.push({ id: tempId, row: 1e9, name: name, category: payload.category, owner: payload.owner, location: payload.location,
+            room: payload.room, sheetNote: payload.note || '', note: payload.note || '', careDetail: careDetail, serviceTypes: [], totalRevenue: 0,
+            newestJobDate: '', newestJobPrice: 0, sortDateKey: '1970-01-01', byType: {}, image: '', _new: true });
+        } else {
+          var p = findPet(petId);
+          if (!p) return;
+          Object.assign(p, { name: name, category: payload.category, owner: payload.owner, location: payload.location, room: payload.room, _pending: true });
+          if ('note' in payload) { if (!p.note || p.note === p.sheetNote) p.note = payload.note; p.sheetNote = payload.note; }
+          p.careDetail = Object.assign({}, p.careDetail, careDetail);
+          (roomData.bookings || []).forEach(function(b) { if (sameText(b.petId, petId)) { b.petName = name; b.owner = payload.owner; } });
+          setRoomData(roomData);
+        }
+        setPets(petsData);
+      } });
   }); });
 });
 
@@ -1218,6 +1461,7 @@ var pendingEditJobId = '';
 function openJobsModal(petId, opts) {
   opts = opts || {};
   var p = findPet(petId) || {};
+  if (p._new) return stillSaving('สัตว์ตัวนี้');
   $('j_petId').value = petId;
   $('jobModalPetName').textContent = '📅 Jobs & รูปภาพ: ' + (p.name || '');
   $('jobModalPetDetail').textContent = 'เจ้าของ: ' + (p.owner || '-');
@@ -1239,6 +1483,7 @@ function openJobsModal(petId, opts) {
       if (jobsModalShows(petId) && !savedPhotos) $('photoGallery').innerHTML = '<div class="text-xs text-red-500 py-2">โหลดรูปไม่สำเร็จ: ' + esc(msg) + '</div>';
     });
   callServer('getPetJobs', [petId], function(jobs) {
+      if (savePending('jobs:' + petId)) return;   // งานบันทึกที่รอส่งจะส่งรายการล่าสุดกลับมาเอง
       lsSet('jobs_' + petId, jobs || []);
       if (!jobsModalShows(petId)) return;
       currentJobsCache = jobs || [];
@@ -1332,7 +1577,19 @@ function resetJobForm() {
 function editJob(jobId) {
   var job = currentJobsCache.find(function(j) { return String(j.jobId) === String(jobId); });
   if (!job) return false;
+  if (job._new) { stillSaving(' Job นี้'); return true; }
+  fillJobForm(job);
   $('j_jobId').value = job.jobId;
+  $('jobFormTitle').textContent = '✏️ แก้ไข Job (ID: ' + job.jobId + ')';
+  $('cancelEditJobBtn').classList.remove('hidden');
+  $('j_submitBtn').textContent = '💾 บันทึกการแก้ไข Job';
+  var modalBox = document.querySelector('#jobsModal > div');
+  if (modalBox) modalBox.scrollTo({ top: 0, behavior: 'smooth' });
+  return true;
+}
+
+// ใส่ค่าของ Job ลงในฟอร์ม (ใช้ตอนแก้ไข และตอนบันทึกไม่สำเร็จ ให้ไม่ต้องพิมพ์ใหม่)
+function fillJobForm(job) {
   var typeSel = $('j_type');
   if (job.type && !Array.prototype.some.call(typeSel.options, function(o) { return o.value === job.type; })) {
     var opt = document.createElement('option'); opt.value = job.type; opt.textContent = job.type; typeSel.appendChild(opt);
@@ -1354,12 +1611,6 @@ function editJob(jobId) {
   $('j_checkIn').value = job.checkInTime || '';
   $('j_checkOut').value = job.checkOutTime || '';
   toggleRoomFields();
-  $('jobFormTitle').textContent = '✏️ แก้ไข Job (ID: ' + job.jobId + ')';
-  $('cancelEditJobBtn').classList.remove('hidden');
-  $('j_submitBtn').textContent = '💾 บันทึกการแก้ไข Job';
-  var modalBox = document.querySelector('#jobsModal > div');
-  if (modalBox) modalBox.scrollTo({ top: 0, behavior: 'smooth' });
-  return true;
 }
 
 function applyJobPrefill(p) {
@@ -1395,15 +1646,16 @@ function renderJobs(jobs) {
     if (j.tip) details.push('Tip: ' + money(j.tip));
     if (j.pickupPrice) details.push('Pickup: ' + money(j.pickupPrice));
     if (j.cost) details.push('Cost: <span class="text-red-600">' + money(-Math.abs(j.cost)) + '</span>');
+    var buttons = j._new ? '<span class="text-[10px] text-indigo-600 font-semibold animate-pulse">⏳ กำลังบันทึก…</span>' :
+      '<button onclick="editJob(\'' + jsq(j.jobId) + '\')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold px-2 py-0.5 rounded">✏️ แก้ไข</button>' +
+      '<button onclick="deleteJobHandler(\'' + jsq(j.jobId) + '\')" title="ลบ Job" class="bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-semibold px-1.5 py-0.5 rounded">🗑️</button>';
+    if (j._pending && !j._new) buttons = '<span class="text-[10px] text-indigo-600 font-semibold animate-pulse self-center">⏳ กำลังบันทึก…</span>' + buttons;
     html += '<div class="bg-white p-2.5 rounded-xl border border-slate-200 text-xs space-y-1 relative">' +
         '<div class="flex justify-between items-center font-semibold text-slate-800 pr-24">' +
           '<span>' + esc(j.type) + '</span>' +
           '<span class="text-emerald-600 font-bold text-sm">' + money(j.netTotal) + '</span>' +
         '</div>' +
-        '<div class="absolute top-2.5 right-2 flex gap-1">' +
-          '<button onclick="editJob(\'' + jsq(j.jobId) + '\')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold px-2 py-0.5 rounded">✏️ แก้ไข</button>' +
-          '<button onclick="deleteJobHandler(\'' + jsq(j.jobId) + '\')" title="ลบ Job" class="bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-semibold px-1.5 py-0.5 rounded">🗑️</button>' +
-        '</div>' +
+        '<div class="absolute top-2.5 right-2 flex gap-1">' + buttons + '</div>' +
         '<div class="text-slate-500">🗓️ ' + esc(j.startDate || '-') + ' ถึง ' + esc(j.endDate || '-') + (j.source ? ' · ' + esc(j.source) : '') + '</div>' +
         (j.room ? '<div class="text-slate-600">🏠 ห้อง <b>' + esc(j.room) + '</b>' + (j.checkInTime ? ' · เข้า ' + esc(j.checkInTime) : '') + (j.checkOutTime ? ' · ออก ' + esc(j.checkOutTime) : '') + '</div>'
           : (j.type === 'Boarding' && (j.endDate || j.startDate) >= todayStr() ? '<div class="text-amber-700">🏠 ยังไม่เลือกห้อง — กดแก้ไขเพื่อเลือกห้อง</div>' : '')) +
@@ -1417,25 +1669,24 @@ function renderJobs(jobs) {
 function deleteJobHandler(jobId) {
   var petId = $('j_petId').value;
   var job = currentJobsCache.find(function(j) { return String(j.jobId) === String(jobId); }) || {};
+  if (job._new) return stillSaving(' Job นี้');
   if (!confirm('ลบ Job นี้? ' + [job.type, job.startDate, job.netTotal != null ? money(job.netTotal) : ''].filter(Boolean).join(' · ') + '\n(ย้อนกลับไม่ได้)')) return;
-  callServer('deleteJob', [jobId, petId], function(res) {
-    if (res && res.jobs) lsSet('jobs_' + petId, res.jobs);
-    if (jobsModalShows(petId)) {
-      if ($('j_jobId').value === String(jobId)) resetJobForm();
-      if (res && res.jobs) { currentJobsCache = res.jobs; renderJobs(res.jobs); }
-    }
-    if (res && res.pets) setPets(res.pets);
-    if (res && res.roomData) setRoomData(res.roomData);
-  }, function(msg) { alert('ลบ Job ไม่สำเร็จ: ' + msg); });
+  var p = findPet(petId) || {};
+  queueSave({ fn: 'deleteJob', args: [jobId, petId], petId: petId, keys: ['jobs:' + petId, 'pets', 'rooms'], retry: true, tolerate: 'ไม่พบ Job',
+    label: 'การลบ Job ของ ' + (p.name || ''),
+    local: function() {
+      var list = petJobsNow(petId), complete = list !== null;
+      list = (list || []).filter(function(j) { return !sameText(j.jobId, jobId); });
+      if (jobsModalShows(petId) && $('j_jobId').value === String(jobId)) resetJobForm();
+      applyPetJobsLocal(petId, list, complete);
+      setBookingLocal(jobId, null, p);
+    } });
 }
 
 $('addJobForm').addEventListener('submit', function(e) {
   e.preventDefault();
   var startDate = $('j_startDate').value, endDate = $('j_endDate').value || startDate;
   if (endDate < startDate) return alert('วันสิ้นสุดต้องไม่ก่อนวันเริ่มงาน');
-  var btn = $('j_submitBtn');
-  var isEdit = !!$('j_jobId').value;
-  setBusy(btn, true);
   var payload = {
     jobId: $('j_jobId').value, petId: $('j_petId').value, serviceType: $('j_type').value,
     price: $('j_price').value, tip: $('j_tip').value, pickupPrice: $('j_pickupPrice').value, cost: $('j_cost').value,
@@ -1445,18 +1696,39 @@ $('addJobForm').addEventListener('submit', function(e) {
   payload.room = boarding ? $('j_room').value : '';
   payload.checkInTime = boarding ? $('j_checkIn').value : '';
   payload.checkOutTime = boarding ? $('j_checkOut').value : '';
-  callServer('saveJob', [payload], function(res) {
-    if (res && res.jobs) lsSet('jobs_' + payload.petId, res.jobs);
-    if (jobsModalShows(payload.petId)) {
-      resetJobForm();
-      if (res && res.jobs) { currentJobsCache = res.jobs; renderJobs(res.jobs); }
-    }
-    if (res && res.pets) { setPets(res.pets); }
-    if (res && res.roomData) setRoomData(res.roomData);
-  }, function(msg) {
-    setBusy(btn, false, isEdit ? '💾 บันทึกการแก้ไข Job' : '+ บันทึก Job ใหม่');
-    alert('เกิดข้อผิดพลาด: ' + msg);
-  });
+  if (payload.room) {   // ตรวจห้องชนในเครื่องก่อน (เซิร์ฟเวอร์ตรวจซ้ำอีกครั้งตอนบันทึก)
+    var problem = roomProblem({ jobId: payload.jobId, petId: payload.petId, room: payload.room, startDate: startDate,
+      startTime: payload.checkInTime, endDate: endDate, endTime: payload.checkOutTime });
+    if (problem) return alert('จองห้องไม่ได้: ' + problem);
+  }
+  var isNew = !payload.jobId;
+  if (isNew) payload.newId = newPhotoId();   // ส่งซ้ำ (เน็ตหลุด) ก็ไม่ได้ Job ซ้ำ
+  var petId = payload.petId, jobId = payload.jobId || payload.newId, p = findPet(petId) || {};
+  queueSave({ fn: 'saveJob', args: [payload], petId: petId, keys: ['jobs:' + petId, 'pets', 'rooms'], retry: true,
+    label: (isNew ? 'การบันทึก Job ใหม่ของ ' : 'การแก้ไข Job ของ ') + (p.name || ''),
+    local: function() {
+      var list = petJobsNow(petId), complete = list !== null;
+      list = list || [];
+      var old = list.find(function(j) { return sameText(j.jobId, jobId); });
+      var j = jobFromPayload(payload, jobId, old);
+      list = list.filter(function(x) { return !sameText(x.jobId, jobId); });
+      list.push(j);
+      sortJobs(list);
+      applyPetJobsLocal(petId, list, complete);
+      setBookingLocal(jobId, j, p);
+    },
+    onFail: function() {
+      // ไม่ต้องพิมพ์ใหม่: ใส่ค่าที่บันทึกไม่สำเร็จกลับลงฟอร์ม (ถ้าฟอร์มยังว่างอยู่)
+      if (!jobsModalShows(petId) || $('j_jobId').value || $('j_note').value) return;
+      fillJobForm(jobFromPayload(payload, payload.jobId, null));
+      if (payload.jobId) {
+        $('j_jobId').value = payload.jobId;
+        $('jobFormTitle').textContent = '✏️ แก้ไข Job (ID: ' + payload.jobId + ')';
+        $('cancelEditJobBtn').classList.remove('hidden');
+        $('j_submitBtn').textContent = '💾 บันทึกการแก้ไข Job';
+      }
+    } });
+  resetJobForm();
 });
 
 // === ห้องรับ Boarding (BR1 / BR2 / LV) ===
@@ -1740,25 +2012,30 @@ function renderManageRooms() {
 function addRoom() {
   var name = $('newRoomName').value.trim();
   if (!name) return alert('กรุณาใส่ชื่อห้อง');
-  var btn = $('addRoomBtn');
-  btn.disabled = true;
-  callServer('saveRoom', [{ name: name, isNew: true }], function(res) {
-    btn.disabled = false;
-    $('newRoomName').value = '';
-    if (res) setRoomData(res.roomData);
-  }, function(msg) { btn.disabled = false; alert('เพิ่มห้องไม่สำเร็จ: ' + msg); });
+  if (findRoom(name)) return alert('มีห้อง ' + findRoom(name).name + ' อยู่แล้ว');
+  $('newRoomName').value = '';
+  queueSave({ fn: 'saveRoom', args: [{ name: name, isNew: true }], keys: ['rooms'], retry: true, tolerate: 'อยู่แล้ว', label: 'การเพิ่มห้อง ' + name,
+    local: function() { roomData.rooms = (roomData.rooms || []).concat([{ name: name, open: true, note: '' }]); setRoomData(roomData); } });
 }
 function toggleRoomOpen(name) {
   var r = findRoom(name);
   if (!r) return;
   if (r.open && !confirm('ปิดรับจองห้อง ' + r.name + '?\nการจองที่มีอยู่ยังอยู่ แต่จองใหม่ไม่ได้จนกว่าจะเปิดอีกครั้ง')) return;
-  callServer('saveRoom', [{ name: r.name, open: !r.open }], function(res) { if (res) setRoomData(res.roomData); },
-    function(msg) { alert('บันทึกไม่สำเร็จ: ' + msg); });
+  var open = !r.open;
+  queueSave({ fn: 'saveRoom', args: [{ name: r.name, open: open }], keys: ['rooms'], retry: true, label: (open ? 'การเปิด' : 'การปิด') + 'ห้อง ' + r.name,
+    local: function() { findRoom(name).open = open; setRoomData(roomData); } });
 }
 function deleteRoomHandler(name) {
+  var today = todayStr();
+  var busy = (roomData.bookings || []).filter(function(b) { return sameText(b.room, name) && (b.endDate || b.startDate) >= today; });
+  if (busy.length) return alert('ห้อง ' + name + ' ยังมีการจอง: ' + busy[0].petName + ' ' + stayText(busy[0]) + ' — ย้ายห้องหรือลบการจองก่อน');
   if (!confirm('ลบห้อง ' + name + '?\n(ลบได้เมื่อไม่มีการจองที่ยังไม่จบ · การจองที่ผ่านมายังเก็บชื่อห้องไว้)')) return;
-  callServer('deleteRoom', [name], function(res) { if (res) setRoomData(res.roomData); },
-    function(msg) { alert('ลบห้องไม่สำเร็จ: ' + msg); });
+  queueSave({ fn: 'deleteRoom', args: [name], keys: ['rooms'], retry: true, tolerate: 'ไม่พบห้อง', label: 'การลบห้อง ' + name,
+    local: function() {
+      roomData.rooms = (roomData.rooms || []).filter(function(r) { return !sameText(r.name, name); });
+      roomData.closures = (roomData.closures || []).filter(function(c) { return !sameText(c.room, name); });
+      setRoomData(roomData);
+    } });
 }
 function resetClosureForm() {
   $('closureForm').reset();
@@ -1774,6 +2051,7 @@ function resetClosureForm() {
 function editClosure(id) {
   var c = (roomData.closures || []).find(function(x) { return x.closureId === id; });
   if (!c) return;
+  if (c._new) return stillSaving('ช่วงปิดห้องนี้');
   if ($('manageRoomsModal').classList.contains('hidden')) { renderManageRooms(); $('manageRoomsModal').classList.remove('hidden'); }
   fillRoomSelects();
   $('rc_id').value = c.closureId;
@@ -1788,11 +2066,15 @@ function editClosure(id) {
   $('rc_saveBtn').textContent = '💾 บันทึกการแก้ไข';
 }
 function deleteClosureHandler(id) {
+  var c = (roomData.closures || []).find(function(x) { return x.closureId === id; }) || {};
+  if (c._new) return stillSaving('ช่วงปิดห้องนี้');
   if (!confirm('ลบช่วงปิดห้องนี้? (ห้องจะกลับมาจองได้)')) return;
-  callServer('deleteRoomClosure', [id], function(res) {
-    if ($('rc_id').value === id) resetClosureForm();
-    if (res) setRoomData(res.roomData);
-  }, function(msg) { alert('ลบไม่สำเร็จ: ' + msg); });
+  queueSave({ fn: 'deleteRoomClosure', args: [id], keys: ['rooms'], retry: true, tolerate: 'ไม่พบช่วงปิด', label: 'การลบช่วงปิดห้อง ' + (c.room || ''),
+    local: function() {
+      if ($('rc_id').value === id) resetClosureForm();
+      roomData.closures = (roomData.closures || []).filter(function(x) { return x.closureId !== id; });
+      setRoomData(roomData);
+    } });
 }
 $('closureForm').addEventListener('submit', function(e) {
   e.preventDefault();
@@ -1800,12 +2082,19 @@ $('closureForm').addEventListener('submit', function(e) {
     endDate: $('rc_endDate').value || $('rc_startDate').value, endTime: $('rc_endTime').value, reason: $('rc_reason').value.trim() };
   if (!data.room) return alert('กรุณาเลือกห้อง');
   if (data.endDate < data.startDate) return alert('วันสิ้นสุดต้องไม่ก่อนวันเริ่ม');
-  var btn = $('rc_saveBtn');
-  btn.disabled = true;
-  callServer('saveRoomClosure', [data], function(res) {
-    resetClosureForm();
-    if (res) setRoomData(res.roomData);
-  }, function(msg) { btn.disabled = false; alert('ปิดห้องไม่สำเร็จ: ' + msg); });
+  var m = stayMinutes(data.startDate, data.startTime, data.endDate, data.endTime);
+  if (!m || m.end <= m.start) return alert('เวลาสิ้นสุดต้องหลังเวลาเริ่ม');
+  var clash = (roomData.bookings || []).find(function(b) { return sameText(b.room, data.room) && rangesOverlap(m, stayMinutes(b.startDate, b.startTime, b.endDate, b.endTime)); });
+  if (clash) return alert('ปิดห้องช่วงนี้ไม่ได้: มีการจองของ ' + clash.petName + ' ' + stayText(clash) + ' — ย้ายห้องหรือแก้การจองก่อน');
+  var id = data.closureId || 'new-' + newPhotoId();
+  queueSave({ fn: 'saveRoomClosure', args: [data], keys: ['rooms'], retry: !!data.closureId, label: 'การปิดห้อง ' + data.room,
+    local: function() {
+      var c = Object.assign({}, data, { closureId: id });
+      if (!data.closureId) c._new = true;
+      roomData.closures = (roomData.closures || []).filter(function(x) { return x.closureId !== id; }).concat([c]);
+      setRoomData(roomData);
+    } });
+  resetClosureForm();
 });
 fillRoomSelects();
 
@@ -1855,7 +2144,8 @@ function renderProducts() {
     html += '<div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 flex gap-3 fade-in">' +
       renderImage(p.image, '📦') +
       '<div class="min-w-0 flex-1">' +
-        '<div class="flex items-start justify-between gap-2"><div class="font-semibold text-sm">' + esc(p.name) + '</div>' +
+        '<div class="flex items-start justify-between gap-2"><div class="font-semibold text-sm">' + esc(p.name) +
+          (p._new || p._pending ? ' <span class="text-[11px] text-indigo-600 animate-pulse">⏳ กำลังบันทึก…</span>' : '') + '</div>' +
           '<span class="text-[10px] shrink-0 px-2 py-0.5 rounded-full font-semibold ' + (p.sold ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700') + '">' + (p.sold ? 'ขายแล้ว' : 'ยังไม่ขาย') + '</span></div>' +
         '<div class="text-xs text-slate-500 mt-0.5">ทุน: <b class="text-indigo-600">' + money(p.cost) + '</b> | ตั้งขาย: <b class="text-emerald-600">' + money(p.postPrice) + '</b></div>' +
         (dates.length ? '<div class="text-[11px] text-slate-400 mt-0.5">' + dates.join(' · ') + '</div>' : '') +
@@ -1888,6 +2178,7 @@ function openAddProductModal() {
 function openEditProductModal(id) {
   var p = productsData.find(function(x) { return String(x.id) === String(id); });
   if (!p) return;
+  if (p._new) return stillSaving('สินค้านี้');
   $('addProductForm').reset();
   $('a_id').value = p.id;
   $('a_name').value = p.name || '';
@@ -1909,16 +2200,14 @@ function openEditProductModal(id) {
 
 function closeAddProductModal() { $('addProductModal').classList.add('hidden'); }
 
+function findProduct(id) { return productsData.find(function(x) { return String(x.id) === String(id); }); }
 function deleteProductHandler() {
   var id = $('a_id').value;
   if (!id || !confirm('ลบสินค้านี้ออกจากชีต Products? (ย้อนกลับไม่ได้)')) return;
-  var btn = $('a_deleteBtn');
-  btn.disabled = true;
-  callServer('deleteProduct', [id], function(res) {
-    btn.disabled = false;
-    closeAddProductModal();
-    if (res && res.products) { setProducts(res.products); }
-  }, function(msg) { btn.disabled = false; alert('ลบไม่สำเร็จ: ' + msg); });
+  var p = findProduct(id) || {};
+  closeAddProductModal();
+  queueSave({ fn: 'deleteProduct', args: [id], keys: ['products'], retry: true, tolerate: 'ไม่พบสินค้า', label: 'การลบ ' + (p.name || 'สินค้า'),
+    local: function() { setProducts(productsData.filter(function(x) { return String(x.id) !== String(id); })); } });
 }
 
 $('addProductForm').addEventListener('submit', function(e) {
@@ -1935,25 +2224,25 @@ $('addProductForm').addEventListener('submit', function(e) {
     sold: sold, saleDate: sold ? ($('a_saleDate').value || todayStr()) : '', salePrice: sold ? $('a_salePrice').value : '',
     image: null
   };
-  var btn = $('a_submitBtn');
-  setBusy(btn, true);
-  var fileInput = $('a_file');
-  readImage(fileInput.files && fileInput.files[0], function(img) {
+  var file = $('a_file').files && $('a_file').files[0];
+  closeAddProductModal();
+  readImage(file, function(img) {
     payload.image = img;
-    callServer(id ? 'updateProduct' : 'addProduct', [payload], function(res) {
-      setBusy(btn, false, 'บันทึก');
-      closeAddProductModal();
-      if (res && res.products) { setProducts(res.products); }
-    }, function(msg) {
-      setBusy(btn, false, 'บันทึก');
-      alert('เกิดข้อผิดพลาด: ' + msg);
-    });
+    queueSave({ fn: id ? 'updateProduct' : 'addProduct', args: [payload], keys: ['products'], retry: !!id, label: (id ? 'การแก้ไข ' : 'การเพิ่ม ') + name,
+      local: function() {
+        var fields = { name: name, startDate: payload.startDate, cost: Number(payload.cost) || 0, postDate: payload.postDate,
+          postPrice: Number(payload.postPrice) || 0, note: payload.note, sold: sold, saleDate: payload.saleDate, salePrice: Number(payload.salePrice) || 0 };
+        if (id) { var p = findProduct(id); if (p) Object.assign(p, fields, { _pending: true }); }
+        else productsData.unshift(Object.assign({ id: 'new-' + newPhotoId(), image: '', _new: true }, fields));
+        setProducts(productsData);
+      } });
   });
 });
 
 function openSoldModal(id) {
   var p = productsData.find(function(x) { return String(x.id) === String(id); });
   if (!p) return;
+  if (p._new) return stillSaving('สินค้านี้');
   $('s_id').value = id;
   $('soldItemName').textContent = p.name;
   $('s_price').value = p.postPrice || p.cost || '';
@@ -1964,13 +2253,11 @@ function closeSoldModal() { $('soldModal').classList.add('hidden'); }
 
 $('soldForm').addEventListener('submit', function(e) {
   e.preventDefault();
-  var btn = $('s_submitBtn');
-  setBusy(btn, true);
-  callServer('markAsSold', [$('s_id').value, $('s_price').value, $('s_date').value], function(res) {
-    setBusy(btn, false, 'บันทึก');
-    closeSoldModal();
-    if (res && res.products) { setProducts(res.products); }
-  }, function(msg) { setBusy(btn, false, 'บันทึก'); alert('เกิดข้อผิดพลาด: ' + msg); });
+  var id = $('s_id').value, price = $('s_price').value, date = $('s_date').value || todayStr();
+  var p = findProduct(id) || {};
+  closeSoldModal();
+  queueSave({ fn: 'markAsSold', args: [id, price, date], keys: ['products'], retry: true, label: 'การบันทึกขาย ' + (p.name || ''),
+    local: function() { var x = findProduct(id); if (x) Object.assign(x, { sold: true, salePrice: Number(price) || 0, saleDate: date, _pending: true }); setProducts(productsData); } });
 });
 
 // === Dashboard & All Graphs ===
@@ -2196,17 +2483,24 @@ function submitPokerBatch() {
   updatePokerCalc();
   if (pokerDiff !== 0 && !confirm('ชิปยังไม่ลงตัว (ส่วนต่าง ' + fmtChips(pokerDiff) + ' ชิป)\nต้องการบันทึกต่อหรือไม่?')) return;
 
-  var btn = $('pk_submitBtn');
-  setBusy(btn, true);
   var payload = {
     date: $('pk_modalDate').value || todayStr(), sessionId: $('pk_modalSessionId').value || '1', rows: rows,
     rakeChips: Number($('pk_rake').value) || 0, rakeNote: $('pk_rakeNote').value.trim()
   };
-  callServer('addPokerBatchResults', [payload], function(res) {
-    setBusy(btn, false, 'บันทึกทั้งหมดลงชีต');
-    closeAddPokerModal();
-    if (res && res.poker) { setPoker(res.poker); }
-  }, function(msg) { setBusy(btn, false, 'บันทึกทั้งหมดลงชีต'); alert('เกิดข้อผิดพลาด: ' + msg); });
+  closeAddPokerModal();
+  queueSave({ fn: 'addPokerBatchResults', args: [payload], keys: ['poker'], retry: false, label: 'การบันทึกผลโป๊กเกอร์ ' + payload.date,
+    local: function() {
+      var d = pokerData || { results: [] };
+      d.results = d.results || [];
+      rows.forEach(function(r) {
+        var buyin = Number(r.buyin) || 0, cashed = Number(r.cashedOut) || 0;
+        d.results.unshift({ date: payload.date, sessionId: payload.sessionId, player: r.player, buyin: buyin, chipsCashedOut: cashed,
+          lossGainChips: cashed - buyin, payoutCAD: chipsToCad(cashed - buyin) });
+      });
+      if (payload.rakeChips) (d.rake = d.rake || []).unshift({ date: payload.date, sessionId: payload.sessionId, chips: payload.rakeChips,
+        cad: chipsToCad(payload.rakeChips), note: payload.rakeNote });
+      setPoker(d);
+    } });
 }
 
 function renderPokerDashboard() {
@@ -2314,6 +2608,7 @@ window.addEventListener('DOMContentLoaded', function() {
   if (!IN_APPS_SCRIPT) $('keyBtn').classList.remove('hidden');
   if (navigator.onLine === false) showOffline(true);
   loadPetData();
+  resumeSaves();
 });
 
 // เก็บหน้าแอป สไตล์ และสคริปต์ไว้ในเครื่อง (sw.js) → เปิดครั้งต่อไปเร็วขึ้น และเปิดได้แม้ไม่มีเน็ต
