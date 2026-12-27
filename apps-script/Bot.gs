@@ -13,7 +13,7 @@
  *  ใช้ได้ทั้งแชท 1:1 และกลุ่ม: ทำตามเฉพาะคนที่ลงทะเบียน คนอื่นในกลุ่มบอทเงียบ · ในกลุ่มข้อความที่ไม่ใช่คำสั่งบอทเงียบ
  *  สถานะการคุยและ "ยกเลิกล่าสุด" เก็บต่อแชท (ในกลุ่ม ใครเปิดการ์ด อีกคนกดต่อได้)
  *
- *  ความเป็นส่วนตัว: Gemini ได้รับเฉพาะข้อความที่ผู้ใช้พิมพ์ (ตอนไม่ได้อยู่ในฟอร์ม) กับวันที่วันนี้
+ *  ความเป็นส่วนตัว: Gemini ได้รับเฉพาะข้อความที่ผู้ใช้พิมพ์ (ตอนไม่ได้อยู่ในฟอร์ม) กับวันที่วันนี้ และรูปสินค้าที่ส่งมา (เพื่อเสนอชื่อ)
  *  ไม่ส่งข้อมูลจากชีต (ที่อยู่ รหัสประตู lockbox ข้อมูลดูแล) ให้ Gemini เลย
  *  ข้อมูลสัตว์ที่อาจเป็นความลับ (เพิ่ม/แก้สัตว์) รับผ่านฟอร์มทีละช่อง ข้อความในฟอร์มไม่ส่งให้ Gemini
  * ============================================================
@@ -192,7 +192,7 @@ function botLoadState_(uid) {
   try { return JSON.parse(CacheService.getScriptCache().get('botst_' + uid) || '{}'); } catch (e) { return {}; }
 }
 function botSaveState_(uid, st) { CacheService.getScriptCache().put('botst_' + uid, JSON.stringify(st), BOT_.STATE_TTL); }
-function botClear_(st) { ['mode', 'intent', 'cands', 'pick', 'form', 'nonce', 'askField', 'photoFor'].forEach(k => { delete st[k]; }); }
+function botClear_(st) { ['mode', 'intent', 'cands', 'pick', 'form', 'nonce', 'askField', 'photoFor', 'photoNames'].forEach(k => { delete st[k]; }); }
 function botNewNonce_(st) { st.nonce = botRandom_(6); return st.nonce; }
 function botSetUndo_(uid, u) { CacheService.getScriptCache().put('botundo_' + uid, JSON.stringify(u), BOT_.STATE_TTL); }
 function botGetUndo_(uid) { try { return JSON.parse(CacheService.getScriptCache().get('botundo_' + uid) || 'null'); } catch (e) { return null; } }
@@ -224,6 +224,9 @@ function botOnText_(uid, st, text) {
   if (st.mode === 'askRoom') { st.intent.room = /^(ไม่ระบุ|ไม่มี|-)$/.test(text) ? '' : text; st.intent.roomAsked = true; return botJobAdd_(uid, st, st.intent); }
   if (st.mode === 'form') return botFormAnswer_(uid, st, text);
   if (st.mode === 'photoWhat') {
+    delete st.photoNames;
+    const cm = st.photoFor === 'edit' ? null : text.match(/^(.+?)\s+(?:ทุน|cost)\s*\$?\s*([\d.]+)\s*$/i);
+    if (cm) { st.intent = { intent: 'product_add', name: cm[1].trim(), cost: Number(cm[2]) }; return botRun_(uid, st, st.intent); }
     st.intent = { intent: st.photoFor === 'edit' ? 'product_edit' : 'product_add', name: text, query: text, field: 'photo' };
     return botRun_(uid, st, st.intent);
   }
@@ -241,9 +244,36 @@ function botOnImage_(uid, st, messageId) {
   botClear_(st);
   st.photo = file.getId();
   st.mode = 'photoWhat';
+  // ให้ Gemini ดูรูปแล้วเสนอชื่อสินค้า (ดูไม่ออก/ล่ม = ให้พิมพ์ชื่อเองเหมือนเดิม)
+  let names = [];
+  try { names = botNamesFromPhoto_(blob); } catch (e) { console.error('photo names', e && e.message); }
+  st.photoNames = names;
   const n = botNewNonce_(st);
+  const btns = names.map((x, i) => [x, 'a=usename&i=' + i + '&n=' + n]).concat([['เปลี่ยนรูปของเดิม', 'a=photoedit&n=' + n]]);
+  if (names.length) return botText_('ได้รูปแล้ว 📷 น่าจะเป็น "' + names[0] + '"\nกดชื่อที่ใช่ หรือพิมพ์ชื่อเองได้เลย (ใส่ทุนด้วยก็ได้ เช่น "โต๊ะไม้ ทุน 10")', btns);
   return botText_('ได้รูปแล้ว 📷 รูปนี้ของอะไรครับ?\nพิมพ์ชื่อสินค้าใหม่ได้เลย หรือกด "เปลี่ยนรูปของเดิม"',
     [['เพิ่มของใหม่', 'a=photonew&n=' + n], ['เปลี่ยนรูปของเดิม', 'a=photoedit&n=' + n]]);
+}
+
+// Gemini ดูรูปสินค้าแล้วเสนอชื่อสั้นๆ ไม่เกิน 3 ชื่อ (ส่งเฉพาะรูปที่ผู้ใช้ส่งมา)
+function botNamesFromPhoto_(blob) {
+  const key = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
+  if (!key) return [];
+  const model = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || BOT_.MODEL;
+  const prompt = 'นี่คือรูปของมือสองที่จะขายต่อ ตั้งชื่อสินค้าให้ 3 แบบ เป็นภาษาอังกฤษสั้นๆ 1-5 คำ แบบที่ใช้ลงขายใน Facebook Marketplace ' +
+    '(ใส่ยี่ห้อ/รุ่นถ้าเห็นชัดในรูป ไม่ต้องเดา) เช่น "Indoor Grill", "Salton Coffee Press", "Kids Bike Helmet" — ' +
+    'ตอบเป็น JSON เท่านั้น: {"names": ["...", "...", "..."]} ถ้าดูไม่ออกว่าเป็นของอะไร ตอบ {"names": []}';
+  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': key },
+    payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt },
+      { inline_data: { mime_type: (blob.getContentType && blob.getContentType()) || 'image/jpeg', data: Utilities.base64Encode(blob.getBytes()) } }] }],
+      generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } })
+  });
+  if (res.getResponseCode() !== 200) throw new Error('Gemini ' + res.getResponseCode());
+  const parts = ((((JSON.parse(res.getContentText()).candidates || [])[0] || {}).content || {}).parts) || [];
+  const out = JSON.parse(parts.map(p => p.text || '').join('').replace(/^```(json)?|```$/g, '').trim());
+  const seen = {};
+  return (out.names || []).map(x => String(x || '').trim()).filter(x => x && x.length <= 60 && !seen[x.toLowerCase()] && (seen[x.toLowerCase()] = true)).slice(0, 3);
 }
 
 // ---------- ปุ่ม (postback) ----------
@@ -269,6 +299,14 @@ function botPostback_(uid, st, q) {
     case 'room': st.intent.room = q.r || ''; st.intent.roomAsked = true; return botRun_(uid, st, st.intent);
     case 'field': return botAskField_(st, q.f);
     case 'photonew': st.photoFor = 'new'; st.mode = 'photoWhat'; return botText_('พิมพ์ชื่อสินค้าใหม่ครับ');
+    case 'usename': {
+      const name = (st.photoNames || [])[Number(q.i)];
+      if (!name) return botText_('พิมพ์ชื่อสินค้าใหม่ครับ');
+      delete st.photoNames;
+      st.mode = null;
+      st.intent = { intent: 'product_add', name: name, cost: 0 };
+      return botRun_(uid, st, st.intent);
+    }
     case 'photoedit': st.photoFor = 'edit'; st.mode = 'photoWhat'; return botText_('พิมพ์ชื่อสินค้าที่จะเปลี่ยนรูปครับ');
     case 'clsold': st.intent = { intent: 'product_sold', fromCleanup: true }; return botPicked_(uid, st, q.id);
     case 'cldup': st.intent = { intent: 'product_delete', fromCleanup: true }; return botPicked_(uid, st, q.id);

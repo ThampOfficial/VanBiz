@@ -13,20 +13,27 @@ const test = (name, fn) => tests.push({ name, fn });
 
 // ---------- fake LINE + Gemini ----------
 const OWNER = 'U_owner_0001', JIW = 'U_jiw_0002', STRANGER = 'U_stranger_9';
-const res = (code, body) => ({ getResponseCode: () => code, getContentText: () => body, getBlob: () => ({ name: '', setName(n) { this.name = n; return this; } }) });
+const res = (code, body) => ({ getResponseCode: () => code, getContentText: () => body,
+  getBlob: () => ({ name: '', setName(n) { this.name = n; return this; }, getBytes: () => 'PHOTO-BYTES', getContentType: () => 'image/jpeg' }) });
 
 function bot(opts) {
   opts = opts || {};
   const props = Object.assign({ LINE_WEBHOOK_SECRET: 'hooksecret', LINE_CHANNEL_TOKEN: 'line-token', GEMINI_API_KEY: 'gem-key',
     BOT_REGISTER_CODE: 'reg12345', BOT_USERS: JSON.stringify([{ id: OWNER, name: 'Owner' }, { id: JIW, name: 'Jiw' }]) }, opts.props || {});
-  const g = { map: {}, prompts: [] };
+  const g = { map: {}, prompts: [], photoNames: null, photoCalls: [] };
   const replies = [];
   const w = load({ props: props, fetch: (url, o) => {
     if (url.indexOf('https://api.line.me/v2/bot/message/reply') === 0) { replies.push(JSON.parse(o.payload)); return res(200, '{}'); }
     if (url.indexOf('https://api.line.me/v2/bot/profile/') === 0 || url.indexOf('/member/') !== -1) return res(200, JSON.stringify({ displayName: 'New Person' }));
     if (url.indexOf('https://api-data.line.me/') === 0) return res(200, '');
     if (url.indexOf('https://generativelanguage.googleapis.com/') === 0) {
-      const prompt = JSON.parse(o.payload).contents[0].parts[0].text;
+      const parts = JSON.parse(o.payload).contents[0].parts;
+      if (parts.some(p => p.inline_data)) {   // photo → name suggestions
+        g.photoCalls.push(parts);
+        if (!g.photoNames) return res(500, '{}');
+        return res(200, JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ names: g.photoNames }) }] } }] }));
+      }
+      const prompt = parts[0].text;
       g.prompts.push(prompt);
       const said = prompt.split('\nข้อความ: ').pop();
       if (!(said in g.map)) return res(500, '{}');
@@ -600,6 +607,53 @@ test('a photo then a new name adds the item with that photo', () => {
   const added = w.sheets.Products.rows.find(r => r[1] === 'Desk lamp');
   assert.ok(/^https:\/\/lh3\.googleusercontent\.com\/d\/NEWFILE/.test(added[2]), added[2]);
   assert.ok(w.stats.renamed.some(([, n]) => n.indexOf(added[0] + '.Picture.') === 0), 'photo renamed like the app does');
+});
+
+test('a photo gets name suggestions from Gemini; tapping one adds the item with that name and photo', () => {
+  const w = bot();
+  w.g.photoNames = ['Indoor Grill', 'Electric Grill', 'Indoor Grill'];
+  w.photo();
+  assert.strictEqual(w.g.photoCalls.length, 1);
+  assert.strictEqual(w.g.photoCalls[0][1].inline_data.data, 'PHOTO-BYTES', 'the photo itself is sent');
+  assert.ok(w.text().includes('น่าจะเป็น "Indoor Grill"'), w.text());
+  const labels = buttons(w.last).map(b => b.label);
+  assert.deepStrictEqual(labels.slice(0, 2), ['Indoor Grill', 'Electric Grill'], 'duplicates removed: ' + labels);
+  const n = w.sheets.Products.rows.length;
+  w.tap('Electric Grill');
+  assert.strictEqual(w.sheets.Products.rows.length, n, 'confirm first');
+  w.tap('✅ บันทึก');
+  const added = w.sheets.Products.rows.find(r => r[1] === 'Electric Grill');
+  assert.ok(added && /^https:\/\/lh3\.googleusercontent\.com\/d\/NEWFILE/.test(added[2]), JSON.stringify(added));
+});
+
+test('a suggested name that matches an existing item still asks about duplicates', () => {
+  const w = bot(); grills(w);
+  w.g.photoNames = ['Indoor Grill'];
+  w.photo();
+  w.tap('Indoor Grill');
+  assert.ok(w.text().includes('ชื่อคล้าย'), w.text());
+});
+
+test('when Gemini cannot name the photo the bot asks for a name', () => {
+  const w = bot();
+  w.g.photoNames = [];
+  w.photo();
+  assert.ok(w.text().includes('รูปนี้ของอะไร'), w.text());
+  w.say('Desk lamp ทุน 7');
+  w.tap('✅ บันทึก');
+  const added = w.sheets.Products.rows.find(r => r[1] === 'Desk lamp');
+  assert.strictEqual(added[4], 7);
+});
+
+test('a photo sent to change an existing picture is not sent for naming', () => {
+  const w = bot(); grills(w);
+  w.g.map['เปลี่ยนรูป indoor'] = { intent: 'product_edit', query: 'indoor', field: 'photo' };
+  w.say('เปลี่ยนรูป indoor');
+  w.g.photoNames = ['X'];
+  w.photo();
+  assert.strictEqual(w.g.photoCalls.length, 0);
+  w.tap('✅ บันทึก');
+  assert.ok(/^https:\/\/lh3\.googleusercontent\.com\/d\/NEWFILE/.test(product(w, 'gril0002')[2]));
 });
 
 test('a photo can replace the picture of an existing item', () => {
