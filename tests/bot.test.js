@@ -29,9 +29,10 @@ function bot(opts) {
     if (url.indexOf('https://generativelanguage.googleapis.com/') === 0) {
       const parts = JSON.parse(o.payload).contents[0].parts;
       if (parts.some(p => p.inline_data)) {   // photo → name suggestions
-        g.photoCalls.push(parts);
-        if (!g.photoNames) return res(500, '{}');
-        return res(200, JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ names: g.photoNames }) }] } }] }));
+        g.photoCalls.push({ parts, url });
+        const ans = g.photoReplies ? g.photoReplies.shift() : (g.photoNames ? { code: 200, text: JSON.stringify({ names: g.photoNames }) } : { code: 500 });
+        if (ans.code !== 200) return res(ans.code, '{"error":{}}');
+        return res(200, JSON.stringify({ candidates: [{ content: { parts: [{ text: ans.text }] } }] }));
       }
       const prompt = parts[0].text;
       g.prompts.push(prompt);
@@ -601,7 +602,7 @@ test('when Gemini fails the bot falls back to basic commands', () => {
 test('a photo then a new name adds the item with that photo', () => {
   const w = bot();
   w.photo();
-  assert.ok(w.text().includes('รูปนี้ของอะไร'), w.text());
+  assert.ok(w.text().includes('พิมพ์ชื่อสินค้าใหม่'), w.text());
   w.say('Desk lamp');
   w.tap('✅ บันทึก');
   const added = w.sheets.Products.rows.find(r => r[1] === 'Desk lamp');
@@ -614,7 +615,7 @@ test('a photo gets name suggestions from Gemini; tapping one adds the item with 
   w.g.photoNames = ['Indoor Grill', 'Electric Grill', 'Indoor Grill'];
   w.photo();
   assert.strictEqual(w.g.photoCalls.length, 1);
-  assert.strictEqual(w.g.photoCalls[0][1].inline_data.data, 'PHOTO-BYTES', 'the photo itself is sent');
+  assert.strictEqual(w.g.photoCalls[0].parts[1].inline_data.data, 'PHOTO-BYTES', 'the photo itself is sent');
   assert.ok(w.text().includes('น่าจะเป็น "Indoor Grill"'), w.text());
   const labels = buttons(w.last).map(b => b.label);
   assert.deepStrictEqual(labels.slice(0, 2), ['Indoor Grill', 'Electric Grill'], 'duplicates removed: ' + labels);
@@ -634,11 +635,34 @@ test('a suggested name that matches an existing item still asks about duplicates
   assert.ok(w.text().includes('ชื่อคล้าย'), w.text());
 });
 
+test('when the first Gemini model is over quota another model is tried', () => {
+  const w = bot();
+  w.g.photoReplies = [{ code: 429 }, { code: 200, text: '{"names":["Canadian Trivia Board Game"]}' }];
+  w.photo();
+  assert.strictEqual(w.g.photoCalls.length, 2);
+  assert.notStrictEqual(w.g.photoCalls[0].url, w.g.photoCalls[1].url, 'a different model');
+  assert.ok(w.text().includes('Canadian Trivia Board Game'), w.text());
+});
+
+test('names are read from loosely formatted answers', () => {
+  const w = bot();
+  w.g.photoReplies = [{ code: 200, text: 'Here you go:\n```json\n[{"name":"Board Game"},{"name":"Trivia Game"}]\n```' }];
+  w.photo();
+  assert.deepStrictEqual(buttons(w.last).map(b => b.label).slice(0, 2), ['Board Game', 'Trivia Game']);
+});
+
+test('when every Gemini model fails the reply says why and asks for a name', () => {
+  const w = bot();
+  w.g.photoReplies = [{ code: 429 }, { code: 429 }, { code: 429 }, { code: 429 }];
+  w.photo();
+  assert.ok(w.text().includes('AI ดูรูปไม่ได้: Gemini 429'), w.text());
+});
+
 test('when Gemini cannot name the photo the bot asks for a name', () => {
   const w = bot();
   w.g.photoNames = [];
   w.photo();
-  assert.ok(w.text().includes('รูปนี้ของอะไร'), w.text());
+  assert.ok(w.text().includes('AI ดูไม่ออก'), w.text());
   w.say('Desk lamp ทุน 7');
   w.tap('✅ บันทึก');
   const added = w.sheets.Products.rows.find(r => r[1] === 'Desk lamp');

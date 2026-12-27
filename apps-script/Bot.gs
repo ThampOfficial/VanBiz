@@ -245,35 +245,58 @@ function botOnImage_(uid, st, messageId) {
   st.photo = file.getId();
   st.mode = 'photoWhat';
   // ให้ Gemini ดูรูปแล้วเสนอชื่อสินค้า (ดูไม่ออก/ล่ม = ให้พิมพ์ชื่อเองเหมือนเดิม)
-  let names = [];
-  try { names = botNamesFromPhoto_(blob); } catch (e) { console.error('photo names', e && e.message); }
+  let names = [], why = '';
+  try { names = botNamesFromPhoto_(blob); } catch (e) { why = String(e && e.message || e); console.error('photo names', why); }
   st.photoNames = names;
   const n = botNewNonce_(st);
   const btns = names.map((x, i) => [x, 'a=usename&i=' + i + '&n=' + n]).concat([['เปลี่ยนรูปของเดิม', 'a=photoedit&n=' + n]]);
   if (names.length) return botText_('ได้รูปแล้ว 📷 น่าจะเป็น "' + names[0] + '"\nกดชื่อที่ใช่ หรือพิมพ์ชื่อเองได้เลย (ใส่ทุนด้วยก็ได้ เช่น "โต๊ะไม้ ทุน 10")', btns);
-  return botText_('ได้รูปแล้ว 📷 รูปนี้ของอะไรครับ?\nพิมพ์ชื่อสินค้าใหม่ได้เลย หรือกด "เปลี่ยนรูปของเดิม"',
+  return botText_('ได้รูปแล้ว 📷 ' + (why ? '(AI ดูรูปไม่ได้: ' + why + ')' : 'AI ดูไม่ออกว่าเป็นอะไร') + '\nพิมพ์ชื่อสินค้าใหม่ได้เลย หรือกด "เปลี่ยนรูปของเดิม"',
     [['เพิ่มของใหม่', 'a=photonew&n=' + n], ['เปลี่ยนรูปของเดิม', 'a=photoedit&n=' + n]]);
 }
 
 // Gemini ดูรูปสินค้าแล้วเสนอชื่อสั้นๆ ไม่เกิน 3 ชื่อ (ส่งเฉพาะรูปที่ผู้ใช้ส่งมา)
+// ลองหลายรุ่น ถ้ารุ่นแรกล่ม/เกินโควตา · ถ้าทุกรุ่นพัง โยน error พร้อมเหตุผลสั้นๆ ให้แสดงในแชท
 function botNamesFromPhoto_(blob) {
-  const key = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
-  if (!key) return [];
-  const model = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || BOT_.MODEL;
-  const prompt = 'นี่คือรูปของมือสองที่จะขายต่อ ตั้งชื่อสินค้าให้ 3 แบบ เป็นภาษาอังกฤษสั้นๆ 1-5 คำ แบบที่ใช้ลงขายใน Facebook Marketplace ' +
-    '(ใส่ยี่ห้อ/รุ่นถ้าเห็นชัดในรูป ไม่ต้องเดา) เช่น "Indoor Grill", "Salton Coffee Press", "Kids Bike Helmet" — ' +
-    'ตอบเป็น JSON เท่านั้น: {"names": ["...", "...", "..."]} ถ้าดูไม่ออกว่าเป็นของอะไร ตอบ {"names": []}';
-  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': key },
-    payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt },
-      { inline_data: { mime_type: (blob.getContentType && blob.getContentType()) || 'image/jpeg', data: Utilities.base64Encode(blob.getBytes()) } }] }],
-      generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } })
-  });
-  if (res.getResponseCode() !== 200) throw new Error('Gemini ' + res.getResponseCode());
-  const parts = ((((JSON.parse(res.getContentText()).candidates || [])[0] || {}).content || {}).parts) || [];
-  const out = JSON.parse(parts.map(p => p.text || '').join('').replace(/^```(json)?|```$/g, '').trim());
+  const props = PropertiesService.getScriptProperties();
+  const key = String(props.getProperty('GEMINI_API_KEY') || '').trim();
+  if (!key) throw new Error('ไม่มี GEMINI_API_KEY');
+  const first = props.getProperty('GEMINI_MODEL') || BOT_.MODEL;
+  const models = [first, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'].filter((m, i, a) => a.indexOf(m) === i);
+  const prompt = 'This is a photo of a second-hand item to resell (it may be a screenshot of a listing). ' +
+    'Suggest 3 short English product names (1-6 words) as used on Facebook Marketplace. Include brand/model/edition only if clearly visible. ' +
+    'Examples: "Indoor Grill", "Salton Coffee Press", "Canadian Trivia Board Game". ' +
+    'Reply with JSON only: {"names": ["...", "...", "..."]}. If you cannot tell what it is, reply {"names": []}';
+  const payload = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt },
+    { inline_data: { mime_type: (blob.getContentType && blob.getContentType()) || 'image/jpeg', data: Utilities.base64Encode(blob.getBytes()) } }] }],
+    generationConfig: { temperature: 0.2 } });
+  let why = '';
+  for (let i = 0; i < models.length; i++) {
+    let res;
+    try {
+      res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent', {
+        method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': key }, payload: payload });
+    } catch (e) { why = 'เชื่อมต่อไม่ได้'; continue; }
+    const code = res.getResponseCode();
+    if (code !== 200) { why = 'Gemini ' + code; console.error('photo names ' + models[i] + ' ' + code + ' ' + String(res.getContentText()).slice(0, 300)); continue; }
+    const cand = (JSON.parse(res.getContentText()).candidates || [])[0] || {};
+    const txt = (((cand.content || {}).parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
+    return botPhotoNamesFrom_(txt);
+  }
+  throw new Error(why || 'Gemini ไม่ตอบ');
+}
+
+// อ่านชื่อจากคำตอบ Gemini แบบไม่เคร่ง: {"names":[...]}, [...], [{"name":..}] หรือมี ``` / ข้อความปน
+function botPhotoNamesFrom_(txt) {
+  const t = String(txt || '');
+  let out = null;
+  const tries = [t.replace(/```(json)?/gi, '').trim(), (t.match(/\{[\s\S]*\}/) || [''])[0], (t.match(/\[[\s\S]*\]/) || [''])[0]];
+  for (let i = 0; i < tries.length && out === null; i++) { try { if (tries[i]) out = JSON.parse(tries[i]); } catch (e) {} }
+  let list = Array.isArray(out) ? out : (out && (out.names || out.suggestions || out.name)) || [];
+  if (!Array.isArray(list)) list = [list];
   const seen = {};
-  return (out.names || []).map(x => String(x || '').trim()).filter(x => x && x.length <= 60 && !seen[x.toLowerCase()] && (seen[x.toLowerCase()] = true)).slice(0, 3);
+  return list.map(x => String((x && typeof x === 'object') ? (x.name || x.title || '') : (x || '')).trim())
+    .filter(x => x && x.length <= 60 && !seen[x.toLowerCase()] && (seen[x.toLowerCase()] = true)).slice(0, 3);
 }
 
 // ---------- ปุ่ม (postback) ----------
