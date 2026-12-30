@@ -2515,12 +2515,12 @@ function renderPokerDashboard() {
   var stats = {};
   (pokerData.results || []).forEach(function(r) {
     var p = r.player;
-    if (!stats[p]) stats[p] = { day: 0, month: 0, year: 0, all: 0 };
+    if (!stats[p]) stats[p] = { day: 0, month: 0, year: 0, all: 0, playedDay: false, playedMonth: false };
     var po = r.payoutCAD || 0;
     stats[p].all += po;
     if (r.date && r.date.substring(0, 4) === selYear) stats[p].year += po;
-    if (r.date && r.date.substring(0, 7) === selMonth) stats[p].month += po;
-    if (r.date === selDate) stats[p].day += po;
+    if (r.date && r.date.substring(0, 7) === selMonth) { stats[p].month += po; stats[p].playedMonth = true; }
+    if (r.date === selDate) { stats[p].day += po; stats[p].playedDay = true; }
   });
 
   var players = Object.keys(stats).sort();
@@ -2535,8 +2535,9 @@ function renderPokerDashboard() {
       '<td class="p-2 text-right font-semibold ' + (s.year >= 0 ? 'text-emerald-600' : 'text-red-600') + '">' + money(s.year) + '</td>' +
       '<td class="p-2 text-right font-semibold ' + (s.all >= 0 ? 'text-emerald-600' : 'text-red-600') + '">' + money(s.all) + '</td></tr>';
 
-    dayL.push(p); dayV.push(s.day);
-    monthL.push(p); monthV.push(s.month);
+    // กราฟ: ใส่เฉพาะคนที่เล่นในช่วงนั้น (ได้ $0 ก็ยังโชว์)
+    if (s.playedDay) { dayL.push(p); dayV.push(s.day); }
+    if (s.playedMonth) { monthL.push(p); monthV.push(s.month); }
     yearL.push(p); yearV.push(s.all);
   });
 
@@ -2585,10 +2586,6 @@ function renderPokerChart(canvasId, labels, data) {
   var el = $(canvasId);
   if (!el || !window.Chart) return;
   if (chartInstances[canvasId]) chartInstances[canvasId].destroy();
-  // ไม่โชว์คนที่ได้/เสีย $0 ในช่วงนั้น (เช่น ไม่ได้เล่นวันนั้น) ให้กราฟอ่านง่าย
-  var keep = data.map(function(v) { return Math.abs(Number(v) || 0) >= 0.005; });
-  labels = labels.filter(function(_, i) { return keep[i]; });
-  data = data.filter(function(_, i) { return keep[i]; });
   chartInstances[canvasId] = new Chart(el.getContext('2d'), {
     type: 'bar',
     data: { labels: labels, datasets: [{ data: data, backgroundColor: data.map(function(v) { return v >= 0 ? '#10b981' : '#ef4444'; }), borderRadius: 6 }] },

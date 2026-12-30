@@ -383,7 +383,8 @@ def poker_charts_leave_out_rake_and_print_each_amount(browser):
     page.evaluate("""() => { window.__fake.poker = {results: [
       {date: '2026-12-25', sessionId: '2', player: 'Ann', payoutCAD: 5.5},
       {date: '2026-12-25', sessionId: '2', player: 'Bo', payoutCAD: -3},
-      {date: '2026-11-01', sessionId: '1', player: 'Cy', payoutCAD: 7}], rake: [{date: '2026-12-25', cad: 4}]}; }""")
+      {date: '2026-11-01', sessionId: '1', player: 'Cy', payoutCAD: 7},
+      {date: '2026-12-25', sessionId: '2', player: 'Dee', payoutCAD: 0}], rake: [{date: '2026-12-25', cad: 4}]}; }""")
     page.click('#tab-poker')
     page.fill('#pkFilterDate', '2026-12-25')
     page.dispatch_event('#pkFilterDate', 'change')
@@ -396,8 +397,8 @@ def poker_charts_leave_out_rake_and_print_each_amount(browser):
         assert 'House' not in c['labels'], c
         assert 'pkValueLabels' in c['plugins'], c
     day = [c for c in info if c['id'] == 'chartPokerDay'][0]
-    assert day['text'] == ['$5.50', '-$3.00'], day
-    assert day['labels'] == ['Ann', 'Bo'], 'Cy did not play that day: %s' % day
+    assert day['labels'] == ['Ann', 'Bo', 'Dee'], 'Cy did not play that day, Dee played and broke even: %s' % day
+    assert day['text'] == ['$5.50', '-$3.00', '$0.00'], day
     assert 'Cy' in [c for c in info if c['id'] == 'chartPokerYear'][0]['labels']
     assert 'House' in page.inner_text('#pkDashboardTbody'), 'rake still in the table'
 
