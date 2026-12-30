@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <!-- สไตล์ของแอปเอง (เปิดเร็วกว่าโหลด Tailwind จาก CDN และใช้ได้ตอนออฟไลน์) — เพิ่ม class ใหม่แล้วต้องรัน: npm run build:css -->
-  <link rel="stylesheet" href="tailwind.css?v=db044a3240">
+  <link rel="stylesheet" href="tailwind.css?v=a50bd0bea2">
   <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://script.googleusercontent.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -239,18 +239,18 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
           <h3 class="text-xs font-bold text-indigo-700" id="pkChartTitleDay">📈 กราฟรายวัน</h3>
-          <div class="relative w-full h-52"><canvas id="chartPokerDay"></canvas></div>
+          <div class="relative w-full h-64"><canvas id="chartPokerDay"></canvas></div>
         </div>
         <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
           <h3 class="text-xs font-bold text-emerald-700" id="pkChartTitleMonth">📈 กราฟรายเดือน</h3>
-          <div class="relative w-full h-52"><canvas id="chartPokerMonth"></canvas></div>
+          <div class="relative w-full h-64"><canvas id="chartPokerMonth"></canvas></div>
         </div>
-        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2 md:col-span-2">
           <h3 class="text-xs font-bold text-purple-700" id="pkChartTitleYear">📈 กราฟ All Time</h3>
-          <div class="relative w-full h-52"><canvas id="chartPokerYear"></canvas></div>
+          <div class="relative w-full h-80"><canvas id="chartPokerYear"></canvas></div>
         </div>
       </div>
 

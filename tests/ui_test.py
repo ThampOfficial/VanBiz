@@ -404,6 +404,20 @@ def poker_charts_leave_out_rake_and_print_each_amount(browser):
 
 
 @test
+def poker_all_time_chart_sits_full_width_under_day_and_month(browser):
+    page = open_page(browser)
+    page.set_viewport_size({'width': 1100, 'height': 900})
+    page.click('#tab-poker')
+    page.wait_for_selector('#chartPokerYear')
+    box = lambda i: page.locator('#' + i).bounding_box()
+    d, m, a = box('chartPokerDay'), box('chartPokerMonth'), box('chartPokerYear')
+    assert abs(d['y'] - m['y']) < 2 and m['x'] > d['x'], (d, m)
+    assert a['y'] > d['y'] + d['height'], (d, a)
+    assert a['width'] > (m['x'] + m['width'] - d['x']) * 0.95, (d, m, a)
+    assert d['width'] > 350, 'day/month are wider now: %s' % d
+
+
+@test
 def a_product_without_a_picture_shows_a_box_not_a_paw(browser):
     page = open_page(browser)
     page.click('#tab-inventory')
