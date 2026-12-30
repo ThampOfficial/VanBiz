@@ -27,10 +27,17 @@ function bot(opts) {
     if (url.indexOf('https://api.line.me/v2/bot/profile/') === 0 || url.indexOf('/member/') !== -1) return res(200, JSON.stringify({ displayName: 'New Person' }));
     if (url.indexOf('https://api-data.line.me/') === 0) return res(200, '');
     if (url.indexOf('https://generativelanguage.googleapis.com/') === 0) {
+      if (!o || !o.payload) {   // ListModels
+        g.listCalls = (g.listCalls || 0) + 1;
+        return g.modelList ? res(200, JSON.stringify({ models: g.modelList })) : res(404, '{}');
+      }
+      const model = url.split('/models/')[1].split(':')[0];
+      g.modelsTried = (g.modelsTried || []).concat(model);
+      if ((g.dead || []).indexOf(model) >= 0) return res(404, '{"error":{"code":404}}');
       const parts = JSON.parse(o.payload).contents[0].parts;
       if (parts.some(p => p.inline_data)) {   // photo → name suggestions
         g.photoCalls.push({ parts, url });
-        const ans = g.photoReplies ? g.photoReplies.shift() : (g.photoNames ? { code: 200, text: JSON.stringify({ names: g.photoNames }) } : { code: 500 });
+        const ans = g.photoReplies ? (g.photoReplies.shift() || { code: 500 }) : (g.photoNames ? { code: 200, text: JSON.stringify({ names: g.photoNames }) } : { code: 500 });
         if (ans.code !== 200) return res(ans.code, '{"error":{}}');
         return res(200, JSON.stringify({ candidates: [{ content: { parts: [{ text: ans.text }] } }] }));
       }
@@ -656,6 +663,35 @@ test('when every Gemini model fails the reply says why and asks for a name', () 
   w.g.photoReplies = [{ code: 429 }, { code: 429 }, { code: 429 }, { code: 429 }];
   w.photo();
   assert.ok(w.text().includes('AI ดูรูปไม่ได้: Gemini 429'), w.text());
+});
+
+test('retired Gemini models (404) are skipped for the newest flash model from ListModels', () => {
+  const w = bot();
+  w.g.dead = ['gemini-2.5-flash'];
+  w.g.modelList = [
+    { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-3-flash', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-3-flash-lite', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-3-flash-tts', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/text-embedding-9', supportedGenerationMethods: ['embedContent'] }];
+  w.g.photoNames = ['Board Game'];
+  w.photo();
+  assert.strictEqual(w.g.modelsTried[0], 'gemini-3-flash', 'newest full flash first: ' + w.g.modelsTried);
+  assert.ok(w.text().includes('Board Game'), w.text());
+  // the working model is remembered for the next call
+  w.g.modelsTried = [];
+  w.photo();
+  assert.deepStrictEqual(w.g.modelsTried, ['gemini-3-flash']);
+  assert.strictEqual(w.g.listCalls, 1, 'model list is cached');
+});
+
+test('text commands still use Gemini when the default model is retired', () => {
+  const w = bot(); grills(w);
+  w.g.dead = ['gemini-2.5-flash'];
+  w.g.map['ของตัวย่างขายไปแล้ว 50'] = { intent: 'product_sold', query: 'grill', price: 50 };
+  w.say('ของตัวย่างขายไปแล้ว 50');
+  assert.ok(w.g.modelsTried.length >= 2, String(w.g.modelsTried));
+  assert.ok(buttons(w.last).length || w.text().includes('grill') || w.text().includes('Grill'), w.text());
 });
 
 test('when Gemini cannot name the photo the bot asks for a name', () => {

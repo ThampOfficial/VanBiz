@@ -258,30 +258,66 @@ function botOnImage_(uid, st, messageId) {
 // Gemini ดูรูปสินค้าแล้วเสนอชื่อสั้นๆ ไม่เกิน 3 ชื่อ (ส่งเฉพาะรูปที่ผู้ใช้ส่งมา)
 // ลองหลายรุ่น ถ้ารุ่นแรกล่ม/เกินโควตา · ถ้าทุกรุ่นพัง โยน error พร้อมเหตุผลสั้นๆ ให้แสดงในแชท
 function botNamesFromPhoto_(blob) {
-  const props = PropertiesService.getScriptProperties();
-  const key = String(props.getProperty('GEMINI_API_KEY') || '').trim();
+  const key = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
   if (!key) throw new Error('ไม่มี GEMINI_API_KEY');
-  const first = props.getProperty('GEMINI_MODEL') || BOT_.MODEL;
-  const models = [first, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'].filter((m, i, a) => a.indexOf(m) === i);
   const prompt = 'This is a photo of a second-hand item to resell (it may be a screenshot of a listing). ' +
     'Suggest 3 short English product names (1-6 words) as used on Facebook Marketplace. Include brand/model/edition only if clearly visible. ' +
     'Examples: "Indoor Grill", "Salton Coffee Press", "Canadian Trivia Board Game". ' +
     'Reply with JSON only: {"names": ["...", "...", "..."]}. If you cannot tell what it is, reply {"names": []}';
-  const payload = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt },
-    { inline_data: { mime_type: (blob.getContentType && blob.getContentType()) || 'image/jpeg', data: Utilities.base64Encode(blob.getBytes()) } }] }],
-    generationConfig: { temperature: 0.2 } });
+  return botPhotoNamesFrom_(botGeminiCall_(key, [{ text: prompt },
+    { inline_data: { mime_type: (blob.getContentType && blob.getContentType()) || 'image/jpeg', data: Utilities.base64Encode(blob.getBytes()) } }],
+    { temperature: 0.2 }));
+}
+
+// ---------- Gemini: เลือกรุ่นที่ยังใช้ได้อัตโนมัติ (Google เลิกรุ่นเก่าเรื่อยๆ → 404) ----------
+// ลำดับ: GEMINI_MODEL (ถ้าตั้ง) → รุ่นที่ใช้ได้ล่าสุด → รายชื่อจาก ListModels (flash ใหม่สุดก่อน) → รายชื่อสำรอง
+function botModels_(key) {
+  const cache = CacheService.getScriptCache();
+  const props = PropertiesService.getScriptProperties();
+  const list = [];
+  const add = m => { m = String(m || '').replace(/^models\//, '').trim(); if (m && list.indexOf(m) < 0) list.push(m); };
+  add(props.getProperty('GEMINI_MODEL'));
+  add(cache.get('bot_gemini_ok'));
+  let names = null;
+  try { names = JSON.parse(cache.get('bot_gemini_models') || 'null'); } catch (e) {}
+  if (!names) {
+    names = [];
+    try {
+      const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { muteHttpExceptions: true, headers: { 'x-goog-api-key': key } });
+      if (r.getResponseCode() === 200) names = botRankModels_(JSON.parse(r.getContentText()).models || []);
+    } catch (e) {}
+    if (names.length) cache.put('bot_gemini_models', JSON.stringify(names), 21600);
+  }
+  names.forEach(add);
+  [BOT_.MODEL, 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite'].forEach(add);
+  return list.slice(0, 5);
+}
+
+// รุ่น flash ที่ generateContent ได้ เรียงเลขรุ่นใหม่ก่อน · รุ่นเต็มก่อน lite · ไม่เอา tts/image/live/embedding
+function botRankModels_(models) {
+  const ver = n => Number((n.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
+  return models.filter(m => (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0)
+    .map(m => String(m.name || '').replace(/^models\//, ''))
+    .filter(n => /flash/.test(n) && !/(tts|image|live|audio|embed|thinking|learnlm)/.test(n))
+    .sort((a, b) => (/lite/.test(a) - /lite/.test(b)) || (/(preview|exp)/.test(a) - /(preview|exp)/.test(b)) || (ver(b) - ver(a)) || (a.length - b.length));
+}
+
+// เรียก Gemini ทีละรุ่นจนกว่าจะได้ · คืนข้อความคำตอบ · ทุกรุ่นพัง → error "Gemini <code>"
+function botGeminiCall_(key, parts, config) {
+  const models = botModels_(key);
   let why = '';
   for (let i = 0; i < models.length; i++) {
     let res;
     try {
       res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent', {
-        method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': key }, payload: payload });
+        method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': key },
+        payload: JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: config || {} }) });
     } catch (e) { why = 'เชื่อมต่อไม่ได้'; continue; }
     const code = res.getResponseCode();
-    if (code !== 200) { why = 'Gemini ' + code; console.error('photo names ' + models[i] + ' ' + code + ' ' + String(res.getContentText()).slice(0, 300)); continue; }
+    if (code !== 200) { why = 'Gemini ' + code; console.error('gemini ' + models[i] + ' ' + code + ' ' + String(res.getContentText()).slice(0, 200)); continue; }
+    CacheService.getScriptCache().put('bot_gemini_ok', models[i], 21600);
     const cand = (JSON.parse(res.getContentText()).candidates || [])[0] || {};
-    const txt = (((cand.content || {}).parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
-    return botPhotoNamesFrom_(txt);
+    return (((cand.content || {}).parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
   }
   throw new Error(why || 'Gemini ไม่ตอบ');
 }
@@ -383,17 +419,8 @@ function botGemini_(text, key) {
     'ตอบเป็น JSON เช่น {"intent":"product_sold","query":"grill","price":50}',
     'ข้อความ: ' + text
   ].join('\n');
-  const model = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || BOT_.MODEL;
-  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    headers: { 'x-goog-api-key': key },
-    payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0, responseMimeType: 'application/json' } })
-  });
-  if (res.getResponseCode() !== 200) throw new Error('Gemini ' + res.getResponseCode());
-  const data = JSON.parse(res.getContentText());
-  const out = (((data.candidates || [])[0] || {}).content || {}).parts || [];
-  const txt = out.map(p => p.text || '').join('').replace(/^```(json)?|```$/g, '').trim();
+  const txt = botGeminiCall_(key, [{ text: prompt }], { temperature: 0, responseMimeType: 'application/json' })
+    .replace(/^```(json)?|```$/g, '').trim();
   const it = JSON.parse(txt);
   return Array.isArray(it) ? it[0] : it;
 }
