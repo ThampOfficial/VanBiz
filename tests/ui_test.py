@@ -361,6 +361,23 @@ def poker_history_sorts_session_10_before_session_9(browser):
 
 
 @test
+def poker_third_board_shows_all_time_not_year(browser):
+    page = open_page(browser)
+    page.evaluate("""() => { window.__fake.poker = {results: [
+      {date: '2025-06-01', sessionId: '1', player: 'Ann', payoutCAD: 10},
+      {date: '2026-12-25', sessionId: '2', player: 'Ann', payoutCAD: 5},
+      {date: '2026-11-02', sessionId: '3', player: 'Ann', payoutCAD: 2}], rake: []}; }""")
+    page.click('#tab-poker')
+    page.fill('#pkFilterDate', '2026-12-25')
+    page.dispatch_event('#pkFilterDate', 'change')
+    page.wait_for_function("() => Chart.instances && Object.values(Chart.instances).some(i => i.canvas.id === 'chartPokerYear' && i.data.datasets[0].data[0] === 17)")
+    c = page.evaluate("() => Object.fromEntries(Object.values(Chart.instances).map(i => [i.canvas.id, {datasets: i.data.datasets.map(d => ({data: d.data}))}]))")
+    assert c['chartPokerDay']['datasets'][0]['data'] == [5], c
+    assert c['chartPokerMonth']['datasets'][0]['data'] == [5], c
+    assert 'All Time' in page.inner_text('#pkChartTitleYear'), page.inner_text('#pkChartTitleYear')
+
+
+@test
 def a_product_without_a_picture_shows_a_box_not_a_paw(browser):
     page = open_page(browser)
     page.click('#tab-inventory')

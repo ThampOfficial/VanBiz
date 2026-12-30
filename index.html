@@ -249,7 +249,7 @@
           <div class="relative w-full h-52"><canvas id="chartPokerMonth"></canvas></div>
         </div>
         <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
-          <h3 class="text-xs font-bold text-purple-700" id="pkChartTitleYear">📈 กราฟรายปี</h3>
+          <h3 class="text-xs font-bold text-purple-700" id="pkChartTitleYear">📈 กราฟ All Time</h3>
           <div class="relative w-full h-52"><canvas id="chartPokerYear"></canvas></div>
         </div>
       </div>
@@ -2537,7 +2537,7 @@ function renderPokerDashboard() {
 
     dayL.push(p); dayV.push(s.day);
     monthL.push(p); monthV.push(s.month);
-    yearL.push(p); yearV.push(s.year);
+    yearL.push(p); yearV.push(s.all);
   });
 
   var h = { day: 0, month: 0, year: 0, all: 0 };
@@ -2553,7 +2553,7 @@ function renderPokerDashboard() {
       ['day', 'month', 'year', 'all'].map(function(k) { return '<td class="p-2 text-right font-semibold text-amber-700">' + money(h[k]) + '</td>'; }).join('') + '</tr>';
     dayL.push('House'); dayV.push(h.day);
     monthL.push('House'); monthV.push(h.month);
-    yearL.push('House'); yearV.push(h.year);
+    yearL.push('House'); yearV.push(h.all);
   }
 
   if ($('pkDashboardTbody')) $('pkDashboardTbody').innerHTML = tbody || '<tr><td colspan="5" class="text-center py-4 text-slate-400">ยังไม่มีข้อมูล</td></tr>';
