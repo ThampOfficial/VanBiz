@@ -378,6 +378,31 @@ def poker_third_board_shows_all_time_not_year(browser):
 
 
 @test
+def poker_charts_leave_out_rake_and_print_each_amount(browser):
+    page = open_page(browser)
+    page.evaluate("""() => { window.__fake.poker = {results: [
+      {date: '2026-12-25', sessionId: '2', player: 'Ann', payoutCAD: 5.5},
+      {date: '2026-12-25', sessionId: '2', player: 'Bo', payoutCAD: -3},
+      {date: '2026-11-01', sessionId: '1', player: 'Cy', payoutCAD: 7}], rake: [{date: '2026-12-25', cad: 4}]}; }""")
+    page.click('#tab-poker')
+    page.fill('#pkFilterDate', '2026-12-25')
+    page.dispatch_event('#pkFilterDate', 'change')
+    page.wait_for_function("() => Chart.instances && Object.values(Chart.instances).some(i => i.canvas.id === 'chartPokerDay' && i.data.labels.indexOf('Ann') >= 0)")
+    info = page.evaluate("""() => Object.values(Chart.instances).filter(i => /^chartPoker/.test(i.canvas.id)).map(i => ({
+      id: i.canvas.id, labels: i.data.labels, plugins: (i.config.plugins || []).map(p => p.id),
+      text: (i.$pkLabels || []) }))""")
+    assert len(info) == 3, info
+    for c in info:
+        assert 'House' not in c['labels'], c
+        assert 'pkValueLabels' in c['plugins'], c
+    day = [c for c in info if c['id'] == 'chartPokerDay'][0]
+    assert day['text'] == ['$5.50', '-$3.00'], day
+    assert day['labels'] == ['Ann', 'Bo'], 'Cy did not play that day: %s' % day
+    assert 'Cy' in [c for c in info if c['id'] == 'chartPokerYear'][0]['labels']
+    assert 'House' in page.inner_text('#pkDashboardTbody'), 'rake still in the table'
+
+
+@test
 def a_product_without_a_picture_shows_a_box_not_a_paw(browser):
     page = open_page(browser)
     page.click('#tab-inventory')
