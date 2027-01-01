@@ -1473,3 +1473,61 @@ function setupApiKey() {
   Logger.log('รหัสเข้าใช้ VanBiz (API_KEY): ' + key);
   return key;
 }
+
+// ---------------------------------------------------------------------------
+// ย่อรูปสินค้าเก่าใน Drive ให้เหลือ ~800px (กด Run ใน editor ได้เลย — ดูผลใน Execution log)
+// - ย่อเฉพาะรูปที่ใหญ่กว่า 250 KB · ไฟล์ใหม่ใช้ชื่อเดิม ลิงก์ในชีตย้ายไปไฟล์ใหม่ · ตัวใหญ่ไปอยู่ถังขยะ (กู้ได้ 30 วัน)
+// - ทำได้ราว 4 นาทีต่อครั้ง ถ้ายังไม่หมด กด Run ซ้ำ จะข้ามรูปที่ย่อแล้ว
+// ---------------------------------------------------------------------------
+function shrinkOldProductPhotos() {
+  const started = Date.now(), LIMIT = 240000, MIN = 250 * 1024;
+  const res = { shrunk: 0, skipped: 0, failed: 0, beforeKB: 0, afterKB: 0, done: true };
+  const moved = {};   // old id -> new id
+  const walk = folder => {
+    const it = folder.getFiles();
+    while (it.hasNext()) {
+      if (Date.now() - started > LIMIT) { res.done = false; return; }
+      const f = it.next();
+      if (f.isTrashed && f.isTrashed()) continue;
+      if (!/^image\//.test(f.getMimeType() || '') || f.getSize() < MIN) { res.skipped++; continue; }
+      let small = null;
+      try {
+        const r = UrlFetchApp.fetch('https://drive.google.com/thumbnail?sz=w800&id=' + encodeURIComponent(f.getId()),
+          { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+        if (r.getResponseCode() === 200) small = r.getBlob();
+      } catch (e) {}
+      if (!small || !/^image\//.test(small.getContentType() || '') || small.getBytes().length >= f.getSize()) { res.failed++; continue; }
+      const copy = folder.createFile(small.setName(f.getName()));
+      try { copy.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+      DriveApp.getFileById(f.getId()).setTrashed(true);
+      moved[f.getId()] = copy.getId();
+      res.shrunk++;
+      res.beforeKB += Math.round(f.getSize() / 1024);
+      res.afterKB += Math.round(small.getBytes().length / 1024);
+    }
+    const subs = folder.getFolders();
+    while (res.done && subs.hasNext()) walk(subs.next());
+  };
+  walk(DriveApp.getFolderById(CONFIG.PRODUCTS_FOLDER_ID));
+  // ลิงก์ในชีตที่ชี้ไปไฟล์เก่า → ไฟล์ใหม่ (แบบชื่อไฟล์ไม่ต้องแก้ เพราะชื่อเดิม)
+  if (res.shrunk) {
+    withLock_(() => {
+      const sh = ss_().getSheetByName(CONFIG.SHEETS.PRODUCTS);
+      if (sh && sh.getLastRow() >= 2) {
+        const rng = sh.getRange(2, 3, sh.getLastRow() - 1, 1);
+        const vals = rng.getValues();
+        let changed = false;
+        vals.forEach(r => {
+          const v = String(r[0] || '');
+          Object.keys(moved).forEach(oldId => { if (v.indexOf(oldId) >= 0) { r[0] = v.split(oldId).join(moved[oldId]); changed = true; } });
+        });
+        if (changed) { rng.setValues(vals); SpreadsheetApp.flush(); }
+      }
+    });
+    cacheRemove_(['fm_products']);
+    invalidate_(['products']);
+  }
+  console.log('ย่อรูปแล้ว ' + res.shrunk + ' รูป: ' + res.beforeKB + ' KB → ' + res.afterKB + ' KB · ข้าม ' + res.skipped +
+    ' · ย่อไม่ได้ ' + res.failed + (res.done ? ' · ครบทุกรูปแล้ว' : ' · ยังไม่หมด กด Run อีกครั้ง'));
+  return res;
+}

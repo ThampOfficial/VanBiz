@@ -162,11 +162,11 @@ function load(opts) {
           getFiles() {
             stats.scans[id] = (stats.scans[id] || 0) + 1;
             let i = 0;
-            return { hasNext: () => i < files.length, next: () => { const f = files[i++]; return { getName: () => f.name, getId: () => f.id }; } };
+            return { hasNext: () => i < files.length, next: () => { const f = files[i++]; return { getName: () => f.name, getId: () => f.id, getSize: () => f.size || 0, getMimeType: () => f.mime || 'image/jpeg', isTrashed: () => stats.trashed.indexOf(f.id) >= 0 }; } };
           },
           getFolders() { return { hasNext: () => false }; },
           createFile(blob) {
-            const f = { name: blob.name, id: 'NEWFILE' + (++fileSeq) + '_xxxxxxxxxxxxxxxxxxxxxx' };
+            const f = { name: blob.name, id: 'NEWFILE' + (++fileSeq) + '_xxxxxxxxxxxxxxxxxxxxxx', size: blob.getBytes ? blob.getBytes().length : 0 };
             files.push(f);
             return { getName: () => f.name, getId: () => f.id, setSharing() {} };
           }
@@ -457,6 +457,51 @@ test('items sold are counted in the month they were sold, so a year can be count
   assert.strictEqual(s.soldCount, 3);
   assert.strictEqual(s.monthlyData['2025-11'].SoldCount, 1);
   assert.strictEqual(s.monthlyData['2026-03'].SoldCount, 2);
+});
+
+// ---------- shrink old product photos ----------
+const thumbServer = (w, sizes) => {   // fake Drive thumbnail: answers a small JPEG per file id
+  w.net.handler = url => {
+    const id = decodeURIComponent(url.split('id=')[1]);
+    if (!(id in sizes)) return { getResponseCode: () => 404, getBlob: () => null };
+    return { getResponseCode: () => 200, getBlob: () => ({ name: '', setName(n) { this.name = n; return this; }, getBytes: () => 'x'.repeat(sizes[id]), getContentType: () => 'image/jpeg' }) };
+  };
+};
+
+test('shrinkOldProductPhotos replaces big product photos with small copies and keeps the sheet pointing at them', () => {
+  const w = load();
+  const C = w.ctx.__t.CONFIG;
+  w.folders[C.PRODUCTS_FOLDER_ID] = [
+    { name: 'prod0001.Picture.1.jpg', id: 'BIGPATH00000000000000001', size: 3000000 },     // sheet uses the file name
+    { name: 'prod0002.Picture.5.jpg', id: 'BIGURL000000000000000002', size: 2000000 },     // sheet uses the lh3 link
+    { name: 'prod0003.Picture.9.jpg', id: 'SMALL0000000000000000003', size: 90000 },       // already small
+    { name: 'notes.pdf', id: 'PDF00000000000000000004', size: 5000000, mime: 'application/pdf' }];
+  w.sheets.Products.rows.push(['prod0002', 'Lamp', 'https://lh3.googleusercontent.com/d/BIGURL000000000000000002', '2026-01-01', 5, '', 0, '', '', '']);
+  thumbServer(w, { BIGPATH00000000000000001: 120000, BIGURL000000000000000002: 100000, SMALL0000000000000000003: 80000, PDF00000000000000000004: 1000 });
+  const r = plain(w.ctx.shrinkOldProductPhotos());
+  assert.strictEqual(r.shrunk, 2, JSON.stringify(r));
+  assert.deepStrictEqual(w.stats.trashed.sort(), ['BIGPATH00000000000000001', 'BIGURL000000000000000002']);
+  const files = w.folders[C.PRODUCTS_FOLDER_ID];
+  const copy1 = files.find(f => f.name === 'prod0001.Picture.1.jpg' && f.id !== 'BIGPATH00000000000000001');
+  assert.ok(copy1 && copy1.size === 120000, 'same name, small copy');
+  assert.strictEqual(w.sheets.Products.rows[1][2], 'Products_Images/prod0001.Picture.1.jpg', 'name-based path still matches');
+  const copy2 = files.find(f => f.name === 'prod0002.Picture.5.jpg' && f.id !== 'BIGURL000000000000000002');
+  assert.strictEqual(w.sheets.Products.rows[2][2], 'https://lh3.googleusercontent.com/d/' + copy2.id, 'link moved to the small copy');
+  assert.ok(w.net.calls.every(c => c.url.indexOf('PDF0000') < 0 && c.url.indexOf('SMALL000') < 0), 'small files and non-images are not touched');
+  // the app shows the small copies
+  w.next();
+  const p = plain(w.ctx.getProducts(true)).find(x => x.id === 'prod0001');
+  assert.ok(p.image.indexOf(copy1.id) >= 0, p.image);
+});
+
+test('shrinkOldProductPhotos leaves a photo alone when Drive has no smaller version', () => {
+  const w = load();
+  const C = w.ctx.__t.CONFIG;
+  w.folders[C.PRODUCTS_FOLDER_ID] = [{ name: 'prod0001.Picture.1.jpg', id: 'BIGPATH00000000000000001', size: 400000 }];
+  thumbServer(w, {});
+  const r = plain(w.ctx.shrinkOldProductPhotos());
+  assert.strictEqual(r.shrunk, 0);
+  assert.strictEqual(w.stats.trashed.length, 0);
 });
 
 // ---------- Rooms (Boarding room booking) ----------
