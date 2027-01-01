@@ -74,6 +74,19 @@ function checkTamaBot() {
   } else Logger.log('Gemini key: ยังไม่ใส่');
 }
 
+// ลองย่อรูปสินค้ารูปล่าสุดในโฟลเดอร์ (ไม่แก้/ไม่ลบอะไร) — ดูผลใน Execution log
+function checkPhotoShrink() {
+  const it = DriveApp.getFolderById(CONFIG.PRODUCTS_FOLDER_ID).getFiles();
+  let f = null;
+  while (it.hasNext()) { const x = it.next(); if (!f || x.getLastUpdated() > f.getLastUpdated()) f = x; }
+  if (!f) return Logger.log('ไม่มีรูปในโฟลเดอร์');
+  const r = UrlFetchApp.fetch('https://drive.google.com/thumbnail?sz=w800&id=' + f.getId(),
+    { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+  const small = r.getResponseCode() === 200 ? r.getBlob() : null;
+  Logger.log(f.getName() + ': ' + Math.round(f.getSize() / 1024) + ' KB → ' +
+    (small ? Math.round(small.getBytes().length / 1024) + ' KB (' + small.getContentType() + ')' : 'ย่อไม่ได้ (' + r.getResponseCode() + ')'));
+}
+
 // ล้างรายชื่อผู้ใช้ทั้งหมด แล้วสร้างรหัสลงทะเบียนใหม่ (ใช้เมื่อต้องการเปลี่ยนคนที่ใช้บอทได้)
 function resetTamaBotUsers() {
   const p = PropertiesService.getScriptProperties();
@@ -238,7 +251,9 @@ function botOnText_(uid, st, text) {
 
 function botOnImage_(uid, st, messageId) {
   const blob = botLineContent_(messageId);
-  const file = DriveApp.getFolderById(CONFIG.PRODUCTS_FOLDER_ID).createFile(blob.setName('tama.' + Date.now() + '.jpg'));
+  const folder = DriveApp.getFolderById(CONFIG.PRODUCTS_FOLDER_ID);
+  let file = folder.createFile(blob.setName('tama.' + Date.now() + '.jpg'));
+  file = botShrinkPhoto_(folder, file, blob);
   try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
   if (st.mode === 'awaitPhoto') { st.photo = file.getId(); return botRun_(uid, st, st.intent); }
   botClear_(st);
@@ -333,6 +348,28 @@ function botPhotoNamesFrom_(txt) {
   const seen = {};
   return list.map(x => String((x && typeof x === 'object') ? (x.name || x.title || '') : (x || '')).trim())
     .filter(x => x && x.length <= 60 && !seen[x.toLowerCase()] && (seen[x.toLowerCase()] = true)).slice(0, 3);
+}
+
+// เก็บรูปสินค้าแบบเล็ก (~800px) ประหยัด Drive: ขอรูปย่อจาก Drive แล้วลบตัวใหญ่
+// Drive อาจยังทำรูปย่อไม่เสร็จ → ลอง 3 ครั้ง ถ้าไม่ได้/ไม่เล็กลง ก็เก็บตัวเดิมไว้
+function botShrinkPhoto_(folder, file, original) {
+  const size = original.getBytes().length;
+  for (let i = 0; i < 3; i++) {
+    if (i) Utilities.sleep(800);
+    let res;
+    try {
+      res = UrlFetchApp.fetch('https://drive.google.com/thumbnail?sz=w800&id=' + encodeURIComponent(file.getId()),
+        { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+    } catch (e) { continue; }
+    if (res.getResponseCode() !== 200) continue;
+    const small = res.getBlob();
+    if (!small || !/^image\//.test(small.getContentType() || '')) continue;
+    if (small.getBytes().length >= size) return file;
+    const smallFile = folder.createFile(small.setName('tama.' + Date.now() + '.jpg'));
+    try { DriveApp.getFileById(file.getId()).setTrashed(true); } catch (e) {}
+    return smallFile;
+  }
+  return file;
 }
 
 // ---------- ปุ่ม (postback) ----------

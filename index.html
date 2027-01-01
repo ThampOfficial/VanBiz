@@ -835,7 +835,10 @@ function errorBox(msg) {
 }
 
 // อ่านรูปและย่อขนาด (ด้านยาวสุด 1600px, JPEG) ให้อัปโหลดเร็วและไม่เกินขนาดที่ Apps Script รับได้
-function readImage(file, cb) {
+// opts: { max, quality } — รูปสินค้าใช้ PRODUCT_IMG (เล็ก ประหยัด Drive)
+var PRODUCT_IMG = { max: 800, quality: 0.72 };
+function readImage(file, cb, opts) {
+  opts = opts || {};
   if (!file) return cb(null);
   var reader = new FileReader();
   reader.onerror = function() { alert('อ่านไฟล์รูปไม่ได้'); cb(null); };
@@ -843,12 +846,12 @@ function readImage(file, cb) {
     var dataUrl = evt.target.result;
     var img = new Image();
     img.onload = function() {
-      var max = 1600, w = img.width, h = img.height;
+      var max = opts.max || 1600, w = img.width, h = img.height;
       var scale = Math.min(1, max / Math.max(w, h));
       var canvas = document.createElement('canvas');
       canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      var out = canvas.toDataURL('image/jpeg', 0.85);
+      var out = canvas.toDataURL('image/jpeg', opts.quality || 0.85);
       cb({ base64: out.split(',')[1], mimeType: 'image/jpeg', fileName: (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg' });
     };
     img.onerror = function() { cb({ base64: dataUrl.split(',')[1], mimeType: file.type || 'image/jpeg', fileName: file.name }); };
@@ -2236,7 +2239,7 @@ $('addProductForm').addEventListener('submit', function(e) {
         else productsData.unshift(Object.assign({ id: 'new-' + newPhotoId(), image: '', _new: true }, fields));
         setProducts(productsData);
       } });
-  });
+  }, PRODUCT_IMG);
 });
 
 function openSoldModal(id) {

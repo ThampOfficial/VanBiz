@@ -417,6 +417,47 @@ def poker_all_time_chart_sits_full_width_under_day_and_month(browser):
     assert d['width'] > 350, 'day/month are wider now: %s' % d
 
 
+def big_png(w, h):
+    import io
+    from PIL import Image
+    im = Image.new('RGB', (w, h))
+    px = im.load()
+    for x in range(0, w, 7):
+        for y in range(0, h, 7):
+            px[x, y] = ((x * 13) % 255, (y * 7) % 255, (x + y) % 255)
+    b = io.BytesIO(); im.save(b, 'PNG'); return b.getvalue()
+
+
+def sent_image_size(page, b64):
+    return page.evaluate("""b => new Promise(r => { const i = new Image(); i.onload = () => r([i.width, i.height]); i.src = 'data:image/jpeg;base64,' + b; })""", b64)
+
+
+@test
+def a_product_photo_is_shrunk_small_before_upload(browser):
+    page = open_page(browser)
+    page.click('#tab-inventory')
+    page.click("button[onclick=\"openAddProductModal()\"]")
+    page.fill('#a_name', 'BIG-PHOTO')
+    page.set_input_files('#a_file', {'name': 'big.png', 'mimeType': 'image/png', 'buffer': big_png(3000, 2000)})
+    page.click('#a_submitBtn')
+    wait_until(page, "window.__calls.some(c => c.action === 'addProduct')")
+    img = calls_of(page, 'addProduct')[0]['args'][0]['image']
+    assert img['mimeType'] == 'image/jpeg', img['mimeType']
+    w, h = sent_image_size(page, img['base64'])
+    assert max(w, h) == 800 and abs(w / h - 1.5) < 0.01, (w, h)
+
+
+@test
+def a_pet_photo_keeps_the_larger_size(browser):
+    page = open_page(browser)
+    card(page, 'Mochi').locator('text=แก้ไข').click()
+    page.set_input_files('#carePhotoTiles div:nth-child(1) input[type=file]', {'name': 'big.png', 'mimeType': 'image/png', 'buffer': big_png(3000, 2000)})
+    page.click('#an_submitBtn')
+    page.wait_for_timeout(800)
+    img = list(last_call(page, 'updateAnimal')[0]['carePhotos'].values())[0]
+    assert max(sent_image_size(page, img['base64'])) == 1600
+
+
 @test
 def a_product_without_a_picture_shows_a_box_not_a_paw(browser):
     page = open_page(browser)

@@ -149,8 +149,10 @@ function load(opts) {
       getUuid: () => crypto.randomUUID(),
       base64Decode: s => s,
       base64Encode: s => s,
-      newBlob: (bytes, mime, name) => ({ name })
+      newBlob: (bytes, mime, name) => ({ name }),
+      sleep: ms => { stats.slept = (stats.slept || 0) + ms; }
     },
+    ScriptApp: { getOAuthToken: () => 'oauth-token' },
     DriveApp: {
       Access: { ANYONE_WITH_LINK: 1 }, Permission: { VIEW: 1 },
       getFileById: id => ({ setTrashed: v => { if (v) stats.trashed.push(id); }, setName: n => { stats.renamed = (stats.renamed || []).concat([[id, n]]); } }),

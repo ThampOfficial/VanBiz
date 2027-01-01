@@ -26,6 +26,13 @@ function bot(opts) {
     if (url.indexOf('https://api.line.me/v2/bot/message/reply') === 0) { replies.push(JSON.parse(o.payload)); return res(200, '{}'); }
     if (url.indexOf('https://api.line.me/v2/bot/profile/') === 0 || url.indexOf('/member/') !== -1) return res(200, JSON.stringify({ displayName: 'New Person' }));
     if (url.indexOf('https://api-data.line.me/') === 0) return res(200, '');
+    if (url.indexOf('https://drive.google.com/thumbnail') === 0) {
+      g.thumbCalls = (g.thumbCalls || []).concat([{ url, auth: (o.headers || {}).Authorization }]);
+      const a = g.thumbReplies ? (g.thumbReplies.shift() || { code: 404 }) : { code: 200 };
+      if (a.code !== 200) return { getResponseCode: () => a.code, getContentText: () => '', getBlob: () => null };
+      return { getResponseCode: () => 200, getContentText: () => '',
+        getBlob: () => ({ name: '', setName(n) { this.name = n; return this; }, getBytes: () => a.bytes || 'SMALL', getContentType: () => a.type || 'image/jpeg' }) };
+    }
     if (url.indexOf('https://generativelanguage.googleapis.com/') === 0) {
       if (!o || !o.payload) {   // ListModels
         g.listCalls = (g.listCalls || 0) + 1;
@@ -714,6 +721,38 @@ test('a photo sent to change an existing picture is not sent for naming', () => 
   assert.strictEqual(w.g.photoCalls.length, 0);
   w.tap('✅ บันทึก');
   assert.ok(/^https:\/\/lh3\.googleusercontent\.com\/d\/NEWFILE/.test(product(w, 'gril0002')[2]));
+});
+
+test('a product photo from LINE is stored as a small copy (about 800px) and the big original is removed', () => {
+  const w = bot();
+  w.g.photoNames = ['Desk Lamp'];
+  w.photo();
+  assert.ok(w.g.thumbCalls && /sz=w800/.test(w.g.thumbCalls[0].url), JSON.stringify(w.g.thumbCalls));
+  assert.strictEqual(w.g.thumbCalls[0].auth, 'Bearer oauth-token');
+  assert.strictEqual(w.stats.trashed.length, 1, 'original removed');
+  w.tap('Desk Lamp');
+  w.tap('✅ บันทึก');
+  const added = w.sheets.Products.rows.find(r => r[1] === 'Desk Lamp');
+  const keptId = added[2].split('/d/')[1];
+  assert.ok(keptId && w.stats.trashed.indexOf(keptId) < 0, 'the item points at the small copy: ' + added[2]);
+});
+
+test('if Drive has no small version yet the bot retries, then keeps the original', () => {
+  const w = bot();
+  w.g.photoNames = ['Desk Lamp'];
+  w.g.thumbReplies = [{ code: 404 }, { code: 404 }, { code: 404 }];
+  w.photo();
+  assert.strictEqual(w.g.thumbCalls.length, 3);
+  assert.strictEqual(w.stats.trashed.length, 0, 'nothing removed');
+  assert.ok(w.text().includes('Desk Lamp'), w.text());
+});
+
+test('a small copy that is not smaller than the original is not used', () => {
+  const w = bot();
+  w.g.photoNames = ['Desk Lamp'];
+  w.g.thumbReplies = [{ code: 200, bytes: 'A-MUCH-BIGGER-THUMBNAIL-THAN-THE-PHOTO' }];
+  w.photo();
+  assert.strictEqual(w.stats.trashed.length, 0);
 });
 
 test('a photo can replace the picture of an existing item', () => {
